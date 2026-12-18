@@ -132,8 +132,12 @@ public class MainActivity extends Activity {
     // UI 元件參照
     private TextView tvKioskBadge;
     private final Button[] subjectBtns = new Button[SUBJECTS.length];
+    private LinearLayout bodyLayout;
     private LinearLayout leftContentContainer;
+    private TextView splitHandle;
     private LinearLayout rightToolContainer;
+    private float leftSplitWeight = 55f;
+    private boolean rightFullScreen = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -272,31 +276,52 @@ public class MainActivity extends Activity {
         root.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 2. 雙欄主體（左 55% 教材與測驗，右 45% 學習工具與 AI 助教）
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.HORIZONTAL);
-        body.setPadding(dp(10), dp(10), dp(10), dp(10));
+        // 2. 雙欄主體（左 55% 教材與測驗，右 45% 學習工具與 AI 助教，支援拖拉調整比例與一鍵全螢幕）
+        bodyLayout = new LinearLayout(this);
+        bodyLayout.setOrientation(LinearLayout.HORIZONTAL);
+        bodyLayout.setPadding(dp(10), dp(10), dp(10), dp(10));
 
         leftContentContainer = new LinearLayout(this);
         leftContentContainer.setOrientation(LinearLayout.VERTICAL);
         leftContentContainer.setBackgroundDrawable(makeCardBg("#FFFFFF", "#E2E8F0"));
         leftContentContainer.setPadding(dp(12), dp(12), dp(12), dp(12));
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 55f);
-        leftLp.setMargins(0, 0, dp(6), 0);
-        body.addView(leftContentContainer, leftLp);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, leftSplitWeight);
+        bodyLayout.addView(leftContentContainer, leftLp);
+
+        splitHandle = new TextView(this);
+        splitHandle.setText("⋮");
+        splitHandle.setTextSize(16);
+        splitHandle.setTypeface(null, Typeface.BOLD);
+        splitHandle.setTextColor(Color.parseColor("#64748B"));
+        splitHandle.setGravity(Gravity.CENTER);
+        splitHandle.setBackgroundDrawable(makeRoundBg("#E2E8F0", 6));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(14), ViewGroup.LayoutParams.MATCH_PARENT);
+        handleLp.setMargins(dp(4), 0, dp(4), 0);
+        splitHandle.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_MOVE && bodyLayout.getWidth() > 0) {
+                int[] loc = new int[2];
+                bodyLayout.getLocationOnScreen(loc);
+                float relX = event.getRawX() - loc[0];
+                float ratio = (relX / bodyLayout.getWidth()) * 100f;
+                leftSplitWeight = Math.max(25f, Math.min(75f, ratio));
+                applySplitLayout();
+            }
+            return true;
+        });
+        bodyLayout.addView(splitHandle, handleLp);
 
         rightToolContainer = new LinearLayout(this);
         rightToolContainer.setOrientation(LinearLayout.VERTICAL);
         rightToolContainer.setBackgroundDrawable(makeCardBg("#FFFFFF", "#E2E8F0"));
         rightToolContainer.setPadding(dp(12), dp(12), dp(12), dp(12));
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 45f);
-        rightLp.setMargins(dp(6), 0, 0, 0);
-        body.addView(rightToolContainer, rightLp);
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 100f - leftSplitWeight);
+        bodyLayout.addView(rightToolContainer, rightLp);
 
-        root.addView(body, new LinearLayout.LayoutParams(
+        root.addView(bodyLayout, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(root);
+        applySplitLayout();
     }
 
     private Button makeTopActionBtn(String text, String colorHex) {
@@ -626,32 +651,83 @@ public class MainActivity extends Activity {
 
     // ==================== 右側：翻譯、數學解題教學與 AI 助教 ====================
 
+    private void applySplitLayout() {
+        if (leftContentContainer == null || rightToolContainer == null || splitHandle == null) return;
+        LinearLayout.LayoutParams leftLp = (LinearLayout.LayoutParams) leftContentContainer.getLayoutParams();
+        LinearLayout.LayoutParams rightLp = (LinearLayout.LayoutParams) rightToolContainer.getLayoutParams();
+        if (rightFullScreen) {
+            leftContentContainer.setVisibility(View.GONE);
+            splitHandle.setVisibility(View.GONE);
+            rightLp.weight = 100f;
+        } else {
+            leftContentContainer.setVisibility(View.VISIBLE);
+            splitHandle.setVisibility(View.VISIBLE);
+            leftLp.weight = leftSplitWeight;
+            rightLp.weight = 100f - leftSplitWeight;
+        }
+        leftContentContainer.setLayoutParams(leftLp);
+        rightToolContainer.setLayoutParams(rightLp);
+    }
+
     private void refreshRightPanel() {
         rightToolContainer.removeAllViews();
 
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout toolTabs = new LinearLayout(this);
         toolTabs.setOrientation(LinearLayout.HORIZONTAL);
         toolTabs.setPadding(0, 0, 0, dp(8));
 
         Button t1 = makeTabBtn("🔤 翻譯", "translate".equals(currentRightTool));
-        t1.setOnClickListener(v -> { currentRightTool = "translate"; refreshRightPanel(); });
+        t1.setOnClickListener(v -> {
+            currentRightTool = "translate";
+            rightFullScreen = false;
+            applySplitLayout();
+            refreshRightPanel();
+        });
         toolTabs.addView(t1);
 
         Button t2 = makeTabBtn("📐 數學解題", "math".equals(currentRightTool));
         ((LinearLayout.LayoutParams) t2.getLayoutParams()).setMargins(dp(4), 0, dp(4), 0);
-        t2.setOnClickListener(v -> { currentRightTool = "math"; refreshRightPanel(); });
+        t2.setOnClickListener(v -> {
+            currentRightTool = "math";
+            rightFullScreen = false;
+            applySplitLayout();
+            refreshRightPanel();
+        });
         toolTabs.addView(t2);
 
         Button t3 = makeTabBtn("🤖 AI 助教", "ai".equals(currentRightTool));
         ((LinearLayout.LayoutParams) t3.getLayoutParams()).setMargins(0, 0, dp(4), 0);
-        t3.setOnClickListener(v -> { currentRightTool = "ai"; refreshRightPanel(); });
+        t3.setOnClickListener(v -> {
+            currentRightTool = "ai";
+            rightFullScreen = false;
+            applySplitLayout();
+            refreshRightPanel();
+        });
         toolTabs.addView(t3);
 
         Button t4 = makeTabBtn("🌐 均一/酷課雲", "portal".equals(currentRightTool));
-        t4.setOnClickListener(v -> { currentRightTool = "portal"; refreshRightPanel(); });
+        t4.setOnClickListener(v -> {
+            currentRightTool = "portal";
+            rightFullScreen = true;
+            applySplitLayout();
+            refreshRightPanel();
+        });
         toolTabs.addView(t4);
 
-        rightToolContainer.addView(toolTabs);
+        Button btnExpand = makeActionBtn(rightFullScreen ? "◧ 恢復雙欄" : "⛶ 全螢幕", rightFullScreen ? "#475569" : "#0F766E");
+        btnExpand.setTextSize(12);
+        ((LinearLayout.LayoutParams) btnExpand.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+        btnExpand.setOnClickListener(v -> {
+            rightFullScreen = !rightFullScreen;
+            applySplitLayout();
+            refreshRightPanel();
+        });
+        toolTabs.addView(btnExpand);
+
+        tabScroll.addView(toolTabs);
+        rightToolContainer.addView(tabScroll);
 
         if ("translate".equals(currentRightTool)) {
             renderTranslateTool();
