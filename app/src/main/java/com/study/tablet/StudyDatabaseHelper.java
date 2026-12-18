@@ -1,0 +1,822 @@
+package com.study.tablet;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 離線學習資料庫：支援高中三年 10 科（國、英、數、物、化、生、地科、歷、地、公）與年級分類（高一/高二/高三）。
+ * 所有查詢與寫入皆採用參數化操作，防止 SQL Injection。
+ */
+public class StudyDatabaseHelper extends SQLiteOpenHelper {
+
+    private static final String DB_NAME = "study_tablet.db";
+    private static final int DB_VERSION = 20;
+    private final Context appContext;
+
+    public static class Lesson {
+        public long id;
+        public String subject;
+        public String grade;
+        public String unit;
+        public String title;
+        public String content;
+        public String keyPoints;
+    }
+
+    public static class VocabEntry {
+        public String word;
+        public String pos;
+        public String phonetic;
+        public String meaningZh;
+        public String exampleEn;
+        public String exampleZh;
+    }
+
+    public static class MathProblem {
+        public long id;
+        public String topic;
+        public String question;
+        public String hint1;
+        public String hint2;
+        public String solution;
+        public String answer;
+    }
+
+    public static class QuizQuestion {
+        public long id;
+        public String subject;
+        public String grade;
+        public String question;
+        public String optA;
+        public String optB;
+        public String optC;
+        public String optD;
+        public String correctOpt;
+        public String explanation;
+    }
+
+    public StudyDatabaseHelper(Context context) {
+        super(context, DB_NAME, null, DB_VERSION);
+        this.appContext = context.getApplicationContext();
+    }
+
+    @Override
+    public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS lessons ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "subject TEXT NOT NULL,"
+                + "grade TEXT NOT NULL DEFAULT '高一',"
+                + "unit TEXT NOT NULL,"
+                + "title TEXT NOT NULL,"
+                + "content TEXT NOT NULL,"
+                + "key_points TEXT NOT NULL,"
+                + "UNIQUE(subject, title))");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS vocab ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "word TEXT NOT NULL UNIQUE,"
+                + "pos TEXT NOT NULL,"
+                + "phonetic TEXT NOT NULL,"
+                + "meaning_zh TEXT NOT NULL,"
+                + "example_en TEXT NOT NULL,"
+                + "example_zh TEXT NOT NULL)");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS math_problems ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "topic TEXT NOT NULL,"
+                + "question TEXT NOT NULL UNIQUE,"
+                + "hint1 TEXT NOT NULL,"
+                + "hint2 TEXT NOT NULL,"
+                + "solution TEXT NOT NULL,"
+                + "answer TEXT NOT NULL)");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS quiz_questions ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "subject TEXT NOT NULL,"
+                + "grade TEXT NOT NULL DEFAULT '高一',"
+                + "question TEXT NOT NULL UNIQUE,"
+                + "opt_a TEXT NOT NULL,"
+                + "opt_b TEXT NOT NULL,"
+                + "opt_c TEXT NOT NULL,"
+                + "opt_d TEXT NOT NULL,"
+                + "correct_opt TEXT NOT NULL,"
+                + "explanation TEXT NOT NULL)");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS study_logs ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "log_date TEXT NOT NULL,"
+                + "subject TEXT NOT NULL,"
+                + "activity_type TEXT NOT NULL,"
+                + "detail TEXT NOT NULL,"
+                + "duration_sec INTEGER NOT NULL DEFAULT 0,"
+                + "is_correct INTEGER NOT NULL DEFAULT -1,"
+                + "created_at INTEGER NOT NULL)");
+
+        seedInitialData(db);
+        seedFromAssets(db);
+    }
+
+    @Override
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE lessons ADD COLUMN grade TEXT NOT NULL DEFAULT '高一'");
+            } catch (Exception ignored) {
+            }
+            try {
+                db.execSQL("ALTER TABLE quiz_questions ADD COLUMN grade TEXT NOT NULL DEFAULT '高一'");
+            } catch (Exception ignored) {
+            }
+            seedInitialData(db);
+        }
+        if (oldVersion < 7) {
+            seedFromAssets(db);
+        }
+        if (oldVersion < 8) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS study_logs ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "log_date TEXT NOT NULL,"
+                    + "subject TEXT NOT NULL,"
+                    + "activity_type TEXT NOT NULL,"
+                    + "detail TEXT NOT NULL,"
+                    + "duration_sec INTEGER NOT NULL DEFAULT 0,"
+                    + "is_correct INTEGER NOT NULL DEFAULT -1,"
+                    + "created_at INTEGER NOT NULL)");
+        }
+        if (oldVersion < 20) {
+            seedFromAssets(db);
+        }
+    }
+
+    private void seedFromAssets(SQLiteDatabase db) {
+        try (InputStream is = appContext.getAssets().open("curriculum_seed.json");
+             BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            JSONObject root = new JSONObject(sb.toString());
+            upsertFromJson(db, root, SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+            // 若無 assets 檔案則維持內建基礎種子資料
+        }
+    }
+
+    private void seedInitialData(SQLiteDatabase db) {
+        // 1. 國文（高一～高三）
+        insertLesson(db, "國文", "高一", "核心古文", "韓愈〈師說〉精讀與字義",
+                "古之學者必有師。師者，所以傳道、受業、解惑也。\n"
+                + "人非生而知之者，孰能無惑？惑而不從師，其為惑也，終不解矣。\n\n"
+                + "生乎吾前，其聞道也，固先乎吾，吾從而師之；生乎吾後，其聞道也，亦先乎吾，吾從而師之。\n"
+                + "吾師道也，夫庸知其年之先後生於吾乎？是故無貴無賤，無長無少，道之所存，師之所存也。",
+                "【核心主旨】破除當時士大夫恥於從師的積習，提出「道之所存，師之所存」的擇師標準。\n"
+                + "• 所以：用來……的方法（非現代的因果連詞）。\n"
+                + "• 受業：傳授學業（「受」通「授」）。\n"
+                + "• 師之：以之為師（名詞轉品為意動動詞）。");
+
+        insertLesson(db, "國文", "高二", "核心古文", "諸葛亮〈出師表〉重點解析",
+                "先帝創業未半，而中道崩殂；今天下三分，益州疲弊，此誠危急存亡之秋也。\n"
+                + "然侍衛之臣，不懈於內；忠志之士，忘身於外者，蓋追先帝之殊遇，欲報之於陛下也。\n"
+                + "誠宜開張聖聽，以光先帝遺德，恢弘志士之氣；不宜妄自菲薄，引喻失義，以塞忠諫之路也。",
+                "【核心主旨】勸勉後主劉禪親賢臣、遠小人，廣開言路以繼承先帝遺志。\n"
+                + "• 秋：關鍵時刻。 • 蓋：大概、原來是。\n"
+                + "• 妄自菲薄：過分看輕自己。 • 引喻失義：說話不合道理。");
+
+        insertLesson(db, "國文", "高三", "應用與寫作", "現代文學與國寫知性統整",
+                "學測國語文寫作測驗分為「知性題」與「情意題」：\n"
+                + "1. 知性題：強調資料判讀、正反立場論述與邏輯推演，首段宜明確表態，中段以具體例證支撐。\n"
+                + "2. 情意題：強調經驗感受與生命體悟，善用「感官摹寫」與「以小見大」的象徵手法。",
+                "【國寫高分關鍵】\n• 知性題避免空泛抒情，務必緊扣題幹數據或圖表條件。\n• 情意題避免流水帳，聚焦單一深刻場景與心境轉折。");
+
+        // 2. 英文（高一～高三）
+        insertLesson(db, "英文", "高一", "基礎文法", "五大基本句型與時態總整理",
+                "1. S + V / S + V + SC / S + V + O / S + V + IO + DO / S + V + O + OC\n"
+                + "2. 現在完成式 (have/has + V-pp)：表示從過去持續到現在的動作或經驗。\n"
+                + "3. 過去完成式 (had + V-pp)：表示「過去的過去」，常用於比對兩個過去事件先後順序。",
+                "【必考提醒】\n• 感官動詞 (see/hear/watch) 與使役動詞 (make/have/let) 後接原形或分詞補語的區別。");
+
+        insertLesson(db, "英文", "高二", "閱讀與文法", "關係代名詞與分詞構句解析",
+                "1. 非限定用法 (Non-defining Relative Clause)：\n"
+                + "   My brother, who lives in Taipei, is an engineer. (逗號後不可使用 that)\n\n"
+                + "2. 分詞構句 (Participle Construction)：\n"
+                + "   Because she felt tired -> Feeling tired, she went to bed early.\n\n"
+                + "3. 獨立分詞構句（主詞不同時保留主詞）：\n"
+                + "   Weather permitting, we will go hiking tomorrow.",
+                "【學測高頻考點】\n• 分詞構句先判斷「主詞與動詞為主動(V-ing)或被動(V-pp)」。\n• 可使用右側「英漢翻譯」練習句子解析。");
+
+        insertLesson(db, "英文", "高三", "高階寫作", "假設語氣與倒裝句型",
+                "1. 與過去事實相反：If + S + had + V-pp ..., S + would/could + have + V-pp.\n"
+                + "2. 倒裝省略 If：Had he studied harder, he would have passed.\n"
+                + "3. 否定副詞放句首倒裝：Never have I seen such a magnificent view.",
+                "【作文加分技巧】\n• 善用 Were it not for... / Had it not been for... 替換一般 If 子句。");
+
+        // 3. 數學（高一～高三）
+        insertLesson(db, "數學", "高一", "數與式／多項式", "指對數與餘式定理",
+                "1. 餘式定理：多項式 f(x) 除以 (x - a) 的餘式為 f(a)。\n"
+                + "2. 指數律：a^m · a^n = a^(m+n)，(a^m)^n = a^(mn)。\n"
+                + "3. 對數換底公式：log_a(b) = log_c(b) / log_c(a)，真數必大於 0，底數大於 0 且不等於 1。",
+                "【解題策略】\n• 遇到對數方程式，第一步務必先寫下「真數 > 0」的限制範圍！");
+
+        insertLesson(db, "數學", "高二", "三角與向量", "正弦定理、餘弦定理與向量內積",
+                "1. 正弦定理：a / sinA = b / sinB = c / sinC = 2R\n"
+                + "2. 餘弦定理：c² = a² + b² - 2ab cosC\n"
+                + "3. 向量內積：u · v = |u||v|cosθ = x₁x₂ + y₁y₂ (+ z₁z₂)",
+                "【解題策略】\n• 已知三邊或兩邊一夾角用餘弦；已知外接圓半徑或兩角一邊用正弦。\n• 可切換右側「數學解題教學」練習分步演練。");
+
+        insertLesson(db, "數學", "高三", "選修微積分", "導數、切線斜率與極值應用",
+                "1. 導數定義：f'(a) = lim(h→0) [f(a+h) - f(a)] / h，幾何意義為曲線 y=f(x) 在 x=a 處的切線斜率。\n"
+                + "2. 多項式微分：(x^n)' = n·x^(n-1)。\n"
+                + "3. 極值判定：令 f'(x) = 0 找臨界點，並檢查前後導數正負變化（+轉-為極大，-轉+為極小）。",
+                "【選修數甲重點】\n• 反曲點需檢查二階導數 f''(x) = 0 且左右凹凸性改變。");
+
+        // 4. 物理（高一～高三）
+        insertLesson(db, "物理", "高一", "必修物理", "牛頓運動定律與萬有引力",
+                "1. 牛頓第一定律（慣性）：合外力為零時，靜者恆靜、動者恆作等速度直線運動。\n"
+                + "2. 牛頓第二定律：F = ma（加速度方向與合外力方向相同）。\n"
+                + "3. 萬有引力：F = G·M·m / r²，行星繞日週期平方與平均軌道半徑立方成正比（克卜勒第三定律 T² ∝ r³）。",
+                "【解題關鍵】\n• 先畫出受力分析圖（FBD），再沿運動方向與垂直方向分解力。");
+
+        insertLesson(db, "物理", "高二", "力學與能量", "動量守恆與功能定理",
+                "1. 動量 p = mv，系統不受外力（或合外力為零）時，總動量守恆。\n"
+                + "2. 功能定理：合力所作的總功等於物體動能的變化量（W_net = ΔK）。\n"
+                + "3. 力學能守恆：僅受保守力（如重力、彈力）作功時，動能與位能總和維持定值。",
+                "【易錯提醒】\n• 非彈性碰撞過程中「動量守恆」，但「總動能不守恆」（部分轉為熱能或形變）。");
+
+        insertLesson(db, "物理", "高三", "電磁與近代物理", "法拉第電磁感應與光電效應",
+                "1. 法拉第定律：感應電動勢 ε = -N (ΔΦ_B / Δt)，冷次定律指出感應電流總是抵抗磁通量的變化。\n"
+                + "2. 光電效應（愛因斯坦光子論）：光子能量 E = hf，唯有入射光頻率大於底限頻率 f₀ 才能打出光電子，且最大動能 K_max = hf - W。",
+                "【觀念核心】\n• 光電效應中，增加光強度只會增加光電子數目（光電流），不會增加單一光電子最大動能。");
+
+        // 5. 化學（高一～高三）
+        insertLesson(db, "化學", "高一", "必修化學", "莫耳數、化學計量與溶液濃度",
+                "1. 莫耳數 n = 質量(g) / 莫耳質量(g/mol) = 粒子數 / (6.02×10²³)。\n"
+                + "2. 體積莫耳濃度 M = 溶質莫耳數 / 溶液總體積(L)。\n"
+                + "3. 稀釋前後溶質莫耳數不變：M₁V₁ = M₂V₂。",
+                "【計算要訣】\n• 寫出平衡反應式後，反應係數比 ＝ 參與反應的莫耳數比。");
+
+        insertLesson(db, "化學", "高二", "反應速率與平衡", "勒沙特列原理與化學平衡",
+                "當可逆反應達成平衡時，若改變溫度、壓力或濃度等條件，平衡將向「抵銷此改變」的方向移動：\n"
+                + "• 升溫：向吸熱反應方向移動。\n"
+                + "• 加壓（縮小體積）：向氣體總莫耳數較少的一方移動。\n"
+                + "• 加入催化劑：同時加快正逆反應速率，不改變平衡常數 K 與產率。",
+                "【學測/分科必考】\n• 平衡常數 K 只受「溫度」影響，濃度與壓力改變不會改變 K 值。");
+
+        insertLesson(db, "化學", "高三", "選修有機與電化學", "氧化還原與電池電動勢",
+                "1. 陽極（負極）發生「氧化反應」（失去電子）；陰極（正極）發生「還原反應」（得到電子）。\n"
+                + "2. 標準電池電位 E°_cell = E°_還原(陰極) - E°_還原(陽極)，當 E°_cell > 0 時反應可自發進行。",
+                "【記憶口訣】\n• 陽氧陰還（陽極氧化、陰極還原），電子由陽極經外電路流向陰極。");
+
+        // 6. 生物（高一～高三）
+        insertLesson(db, "生物", "高一", "細胞與遺傳", "有絲分裂、減數分裂與中心法則",
+                "1. 有絲分裂：產生兩個與母細胞染色體套數相同的體細胞（2n → 2n）。\n"
+                + "2. 減數分裂：染色體複製一次、細胞分裂兩次，產生四個單套配子（2n → n），同源染色體聯會互換發生於第一減數分裂前期。\n"
+                + "3. 遺傳中心法則：DNA —(轉錄)→ mRNA —(轉譯)→ 蛋白質。",
+                "【比較重點】\n• 姐妹染色分體分離發生於有絲分裂後期與減數分裂 II 後期；同源染色體分離發生於減數分裂 I 後期。");
+
+        insertLesson(db, "生物", "高二", "動物生理", "神經傳導與內分泌調節",
+                "1. 動作電位：去極化（Na⁺ 通道開啟大量內流）→ 再極化（K⁺ 通道開啟外流）。\n"
+                + "2. 血糖恆定：胰島素（降血糖，促進肝醣合成）與升糖素（升血糖，促進肝醣分解）相互拮抗。",
+                "【考點提醒】\n• 神經衝動在神經元內為「電訊號」，在突觸間隙則透過神經傳遞物質進行「化學訊號」傳遞。");
+
+        insertLesson(db, "生物", "高三", "植物與生態", "光合作用（光反應與碳反應）",
+                "1. 光反應（葉綠體類囊體膜）：水光解產生 O₂、ATP 與 NADPH。\n"
+                + "2. 碳反應／卡爾文循環（葉綠體基質）：固定 CO₂，消耗 ATP 與 NADPH 合成三碳糖（G3P）。",
+                "【場所與產物】\n• 記住：光反應在膜上產能量載體，碳反應在基質固定二氧化碳。");
+
+        // 7. 地科（高一～高三）
+        insertLesson(db, "地科", "高一", "地質與板塊", "板塊邊界類型與地貌特徵",
+                "1. 張裂性板塊邊界：中洋脊、裂谷，伴隨淺源地震與玄武岩質岩漿。\n"
+                + "2. 聚合性板塊邊界：海溝、島弧、褶曲山脈，具淺中深源地震（台灣即位於菲律賓海板塊與歐亞板塊聚合處）。\n"
+                + "3. 錯動性板塊邊界：水平錯動，無火山活動，多淺源地震。",
+                "【地科必考比較】\n• 隱沒帶（班尼奧夫帶）才有「深源地震」與「安山岩質火山弧」。");
+
+        insertLesson(db, "地科", "高二", "天文與大氣", "赫羅圖 (H-R Diagram) 與恆星演化",
+                "赫羅圖橫軸為表面溫度（左高右低：O B A F G K M），縱軸為光度或絕對星等（上亮下暗）。\n"
+                + "• 主序星帶：核心氫融合為氦，質量越大壽命越短。\n"
+                + "• 紅巨星：右上角（低溫但半徑極大故高光度）；白矮星：左下角（高溫但半徑小故低光度）。",
+                "【公式提醒】\n• m - M = 5 log(d) - 5（d 為秒差距 pc），星等差 5 等亮度差 100 倍。");
+
+        insertLesson(db, "地科", "高三", "海洋與氣候變遷", "聖嬰現象與全球暖化",
+                "正常年東風吹拂使西太平洋暖水堆積、東太平洋（秘魯沿岸）有冷湧升流帶來豐富漁獲。\n"
+                + "聖嬰年（El Niño）東風減弱，赤道東太平洋海水異常增溫、秘魯漁獲減少，印尼與澳洲易發生乾旱。",
+                "【大氣海洋交互作用】\n• 聖嬰年台灣冬季通常偏暖，隔年春雨可能偏多或颱風生成位置偏東。");
+
+        // 8. 歷史（高一～高三）
+        insertLesson(db, "歷史", "高一", "台灣史", "荷西時期至日治時期台灣社會變遷",
+                "1. 荷治時期（1624-1662）：大員為東亞轉口貿易據點，引進漢人開墾與新港文書。\n"
+                + "2. 清領時期：開港通商後（1860）茶、糖、樟腦成為出口大宗，經濟重心北移。\n"
+                + "3. 日治時期：歷經無方針→內地延長→皇民化三階段，基礎建設與現代衛生教育建立，同時伴隨林獻堂、蔣渭水等人的台灣議會設置請願運動。",
+                "【時序重點】\n• 1921 年台灣文化協會成立，是日治時期非武裝抗日與啟蒙運動的核心。");
+
+        insertLesson(db, "歷史", "高二", "中國史", "宋明商業革命與近代變法維新",
+                "1. 唐宋變革：宋代打破坊市制度、出現交子（紙幣），海外貿易興盛。\n"
+                + "2. 晚清自強與維新：甲午戰敗後，康有為、梁啟超發動戊戌變法；1911 年辛亥革命推翻帝制建立民國。",
+                "【考點整理】\n• 注意「器物（自強）→ 制度（戊戌／立憲）→ 思想文化（新文化運動）」的近代化層次。");
+
+        insertLesson(db, "歷史", "高三", "世界史", "工業革命、兩次大戰與冷戰格局",
+                "1. 工業革命（18 世紀英國起）：蒸汽機帶動工廠制度與都市化，促成帝國主義殖民擴張。\n"
+                + "2. 二戰後冷戰（1947-1991）：以美蘇為首形成北約（NATO）與華沙公約組織對峙，直到 1991 年蘇聯解體。",
+                "【跨區域連結】\n• 1950 年韓戰爆發促使美國第七艦隊協防台灣海峽，將台灣納入美蘇冷戰圍堵體系。");
+
+        // 9. 地理（高一～高三）
+        insertLesson(db, "地理", "高一", "地理技能與地形", "GIS 空間分析與河海地形",
+                "1. 地理資訊系統（GIS）：包含空間資料（點、線、面向量資料與網格資料）與屬性資料，常用疊圖分析與環域分析。\n"
+                + "2. 河流地形：上游V型谷、出山谷形成沖積扇、中下游曲流（凹岸侵蝕、凸岸堆積）與牛軛湖。",
+                "【實務應用】\n• 淹水潛勢區與人口密度圖適合使用「疊圖分析」；學校周邊 500 公尺限設網咖則用「環域分析」。");
+
+        insertLesson(db, "地理", "高二", "區域地理", "東南亞與東亞產業分工",
+                "1. 東南亞：位於歐亞與印澳板塊交界，屬熱帶季風與熱帶雨林氣候，近年承接全球製造業轉移（東協十國）。\n"
+                + "2. 東亞雁行理論與全球價值鏈：日、韓、台掌握關鍵零組件與半導體研發，東南亞與中國大陸負責組裝或市場。",
+                "【氣候判讀】\n• 熱帶雨林氣候全年高溫多雨（對流雨）；熱帶季風氣候有明顯乾濕季。");
+
+        insertLesson(db, "地理", "高三", "應用地理", "中地理論與都市化問題",
+                "1. 克里斯徒勒中地理論：商品圈（消費者願意移動的最大距離）需大於等於商閾（維持營運的最小市場人口）。\n"
+                + "2. 高階中地（如百貨公司、醫學中心）數量少、服務範圍大；低階中地（如便利商店）數量多、服務範圍小。",
+                "【觀念釐清】\n• 交通革新會擴大商品圈範圍，可能導致低階中地被鄰近高階中地取代。");
+
+        // 10. 公民（高一～高三）
+        insertLesson(db, "公民", "高一", "社會與政治", "基本人權、憲政體制與選舉制度",
+                "1. 基本權限制原則（憲法第 23 條）：須符合法律保留原則與比例原則（適當性、必要性、衡平性）。\n"
+                + "2. 我國立法委員選舉採「單一選區兩票制」（區域立委採相對多數決、不分區依政黨得票率分配，門檻 5%）。",
+                "【高頻考題】\n• 比例原則三子原則：適當（有助目的）→ 必要（最小侵害）→ 衡平（利益大於損害）。");
+
+        insertLesson(db, "公民", "高二", "法律生活", "民法行為能力與刑法罪刑法定",
+                "1. 民法行為能力：未滿 7 歲為無行為能力人；滿 7 歲未滿 18 歲為限制行為能力人（純獲法律上利益例外有效）；滿 18 歲為完全行為能力人。\n"
+                + "2. 刑法罪刑法定原則：行為之處罰，以行為時之法律有明文規定者為限（禁止類推適用、禁止溯及既往）。",
+                "【修法重點】\n• 台灣民法成年年齡已下修為 18 歲，與刑法完全責任年齡一致。");
+
+        insertLesson(db, "公民", "高三", "經濟學與全球化", "供需均衡、機會成本與外部性",
+                "1. 機會成本：做選擇時所放棄的所有選項中「價值最高者」。\n"
+                + "2. 外部性：外部成本（如工廠排污未計入售價）會導致市場過度生產；外部效益（如施打疫苗）則導致生產不足，需政府課稅或補貼矯正。",
+                "【圖形判斷】\n• 需求量變動是「沿著線移動」（價格改變）；需求變動是「整條線左右平移」（所得、偏好、替代品價格改變）。");
+
+        // 離線英漢字典種子資料
+        insertVocab(db, "analyze", "v.", "/ˈæn.ə.laɪz/", "分析；解析",
+                "Students should analyze the problem step by step.", "學生應該一步一步分析這個問題。");
+        insertVocab(db, "hypothesis", "n.", "/haɪˈpɒθ.ə.sɪs/", "假說；假設",
+                "Scientists test their hypothesis through experiments.", "科學家透過實驗來驗證他們的假說。");
+        insertVocab(db, "significant", "adj.", "/sɪɡˈnɪf.ɪ.kənt/", "重大的；顯著的",
+                "There was a significant change in global temperature.", "全球氣溫出現了顯著的變化。");
+        insertVocab(db, "sustainable", "adj.", "/səˈsteɪ.nə.bəl/", "永續的；可持續的",
+                "Solar power is a sustainable source of energy.", "太陽能是一種永續的能源。");
+        insertVocab(db, "perspective", "n.", "/pəˈspek.tɪv/", "觀點；視角",
+                "Reading history gives us a broader perspective.", "閱讀歷史能給我們更寬廣的視角。");
+        insertVocab(db, "consequence", "n.", "/ˈkɒn.sɪ.kwəns/", "結果；後果",
+                "Every choice we make has its own consequence.", "我們做的每個選擇都有其後果。");
+        insertVocab(db, "phenomenon", "n.", "/fəˈnɒm.ɪ.nən/", "現象",
+                "El Nino is a well-known climate phenomenon.", "聖嬰現象是一個著名的氣候現象。");
+        insertVocab(db, "determine", "v.", "/dɪˈtɜː.mɪn/", "決定；測定",
+                "We can determine the star's temperature from its color.", "我們可以從恆星的顏色測定其溫度。");
+        insertVocab(db, "equation", "n.", "/ɪˈkweɪ.ʒən/", "方程式；等式",
+                "Solve the quadratic equation for x.", "求解這個一元二次方程式的 x。");
+        insertVocab(db, "comprehensive", "adj.", "/ˌkɒm.prɪˈhen.sɪv/", "全面的；綜合的",
+                "The textbook provides a comprehensive review of Earth science.", "這本教科書提供了地科的全面複習。");
+
+        // 離線數學解題教學題庫
+        insertMathProblem(db, "三角函數",
+                "在 △ABC 中，已知 a = 5，b = 7，cosC = 1/7，求邊長 c 及 △ABC 的面積。",
+                "提示 1：題目給了兩邊長 a、b 與夾角 C 的餘弦值 cosC，思考要使用哪一個三角形定理？",
+                "提示 2：先用餘弦定理 c² = a² + b² - 2ab cosC 求出 c；再用 sin²C + cos²C = 1 求出 sinC，代入面積公式 (1/2)ab sinC。",
+                "步驟 1：c² = 5² + 7² - 2(5)(7)(1/7) = 64 ⇒ c = 8。\n"
+                + "步驟 2：sinC = √(1 - 1/49) = (4√3)/7。\n"
+                + "步驟 3：Area = (1/2) × 5 × 7 × (4√3)/7 = 10√3。",
+                "c = 8，面積 = 10√3");
+
+        insertMathProblem(db, "空間向量",
+                "已知空間中兩向量 u = (1, 2, -2) 與 v = (2, -1, 2)，求內積 u · v 及兩向量夾角 θ 的餘弦值 cosθ。",
+                "提示 1：空間向量的內積定義為各分量乘積之和：u · v = x₁x₂ + y₁y₂ + z₁z₂。",
+                "提示 2：分別計算長度 |u| 與 |v|，再代入 cosθ = (u · v) / (|u||v|)。",
+                "步驟 1：u · v = 1×2 + 2×(-1) + (-2)×2 = -4。\n"
+                + "步驟 2：|u| = √(1+4+4) = 3，|v| = √(4+1+4) = 3。\n"
+                + "步驟 3：cosθ = -4 / (3×3) = -4/9。",
+                "u · v = -4，cosθ = -4/9");
+
+        insertMathProblem(db, "指數與對數",
+                "若 log₂(x - 1) + log₂(x + 3) = 5，求實數 x 之值。",
+                "提示 1：先檢查對數的真數限制條件（真數必須大於 0），再將同底對數相加合併為相乘。",
+                "提示 2：x > 1；合併後得 (x - 1)(x + 3) = 2⁵ = 32。",
+                "步驟 1：真數條件 x > 1。\n"
+                + "步驟 2：x² + 2x - 35 = 0 ⇒ (x + 7)(x - 5) = 0。\n"
+                + "步驟 3：因 x > 1，故 x = -7 不合，答 x = 5。",
+                "x = 5");
+
+        // 10 科隨堂測驗題庫
+        insertQuiz(db, "國文", "高一",
+                "韓愈〈師說〉中「師者，所以傳道、受業、解惑也」，句中「所以」的意思為何？",
+                "因此、結果", "用來……的人／方法", "原本的原因", "所有的事物",
+                "B", "古文中「所以」多指「用來……的工具、方法或原因」，此處指老師是用來傳道授業解惑的人。");
+        insertQuiz(db, "英文", "高二",
+                "Weather ______, our class will go on a field trip to Yangmingshan tomorrow.",
+                "permits", "permitted", "permitting", "to permit",
+                "C", "此為獨立分詞構句，Weather 與 permit 為主動關係，故用現在分詞 permitting。");
+        insertQuiz(db, "數學", "高二",
+                "在 △ABC 中，若 a = 3, b = 4, ∠C = 60°，則邊長 c 為何？",
+                "√13", "√19", "5", "√37",
+                "A", "由餘弦定理 c² = 3² + 4² - 2(3)(4)cos60° = 13，故 c = √13。");
+        insertQuiz(db, "物理", "高三",
+                "在光電效應實驗中，若入射光頻率已高於底限頻率，僅增強入射光強度（不改頻率），下列何者會增加？",
+                "光電子的最大動能", "光電流大小（單位時間逸出電子數）", "金屬的功函數", "截止電壓",
+                "B", "單一光子能量 E = hf 只與頻率有關；增強光強代表單位時間光子數增加，故光電流增加。");
+        insertQuiz(db, "化學", "高二",
+                "可逆反應達成平衡時，若加入適當的催化劑，對該反應有何影響？",
+                "平衡常數 K 變大", "正反應速率變快，逆反應速率不變", "正逆反應速率同時加快，平衡不移動", "產物平衡濃度增加",
+                "C", "催化劑同幅度降低正逆反應活化能，縮短達平衡時間，但不改變平衡位置與 K 值。");
+        insertQuiz(db, "生物", "高一",
+                "減數分裂過程中，同源染色體發生聯會與互換的時期為何？",
+                "第一減數分裂前期", "第一減數分裂後期", "第二減數分裂前期", "有絲分裂中期",
+                "A", "同源染色體聯會形成四分體並發生互換，是在減數分裂 I 前期。");
+        insertQuiz(db, "地科", "高一",
+                "下列哪一種板塊邊界最常出現「深源地震」與「安山岩質火山島弧」？",
+                "張裂性板塊邊界", "聚合性板塊邊界", "錯動性板塊邊界", "中洋脊裂谷帶",
+                "B", "聚合性板塊邊界因海洋板塊隱沒至軟流圈，沿班尼奧夫帶會產生淺、中、深源地震並伴隨火山弧。");
+        insertQuiz(db, "歷史", "高一",
+                "1921 年由林獻堂、蔣渭水等人成立，推動台灣近代文化啟蒙與非武裝抗日運動的核心組織為何？",
+                "台灣民主國", "台灣文化協會", "新民會", "皇民奉公會",
+                "B", "1921 年成立的台灣文化協會透過讀報社、演講會啟迪民智，是日治時期非武裝抗日核心。");
+        insertQuiz(db, "地理", "高一",
+                "若要找出「距離便利商店 300 公尺範圍內的所有住宅區」，最適合使用 GIS 的哪兩項空間分析功能？",
+                "地形剖面與視域分析", "環域分析與疊圖分析", "最短路徑與地勢分析", "內插法與方位角分析",
+                "B", "先用環域分析畫出 300 公尺範圍，再與住宅區圖層進行疊圖分析。");
+        insertQuiz(db, "公民", "高二",
+                "依我國現行《民法》規定，滿幾歲即為完全行為能力人，可獨立簽訂有效契約？",
+                "16 歲", "18 歲", "20 歲", "22 歲",
+                "B", "我國《民法》已修正將成年年齡下修為 18 歲，滿 18 歲即具完全行為能力。");
+    }
+
+    private void insertLesson(SQLiteDatabase db, String subject, String grade, String unit, String title, String content, String keyPoints) {
+        ContentValues cv = new ContentValues();
+        cv.put("subject", subject);
+        cv.put("grade", grade);
+        cv.put("unit", unit);
+        cv.put("title", title);
+        cv.put("content", content);
+        cv.put("key_points", keyPoints);
+        db.insertWithOnConflict("lessons", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    private void insertVocab(SQLiteDatabase db, String word, String pos, String phonetic, String meaningZh, String exEn, String exZh) {
+        ContentValues cv = new ContentValues();
+        cv.put("word", word.toLowerCase());
+        cv.put("pos", pos);
+        cv.put("phonetic", phonetic);
+        cv.put("meaning_zh", meaningZh);
+        cv.put("example_en", exEn);
+        cv.put("example_zh", exZh);
+        db.insertWithOnConflict("vocab", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    private void insertMathProblem(SQLiteDatabase db, String topic, String question, String hint1, String hint2, String solution, String answer) {
+        ContentValues cv = new ContentValues();
+        cv.put("topic", topic);
+        cv.put("question", question);
+        cv.put("hint1", hint1);
+        cv.put("hint2", hint2);
+        cv.put("solution", solution);
+        cv.put("answer", answer);
+        db.insertWithOnConflict("math_problems", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    private void insertQuiz(SQLiteDatabase db, String subject, String grade, String question, String a, String b, String c, String d, String correct, String exp) {
+        ContentValues cv = new ContentValues();
+        cv.put("subject", subject);
+        cv.put("grade", grade);
+        cv.put("question", question);
+        cv.put("opt_a", a);
+        cv.put("opt_b", b);
+        cv.put("opt_c", c);
+        cv.put("opt_d", d);
+        cv.put("correct_opt", correct);
+        cv.put("explanation", exp);
+        db.insertWithOnConflict("quiz_questions", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    public List<Lesson> getLessonsBySubjectAndGrade(String subject, String grade) {
+        List<Lesson> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        boolean allGrades = (grade == null || "全部".equals(grade));
+        String sql = allGrades
+                ? "SELECT id, subject, grade, unit, title, content, key_points FROM lessons WHERE subject = ? ORDER BY grade ASC, id ASC"
+                : "SELECT id, subject, grade, unit, title, content, key_points FROM lessons WHERE subject = ? AND grade = ? ORDER BY id ASC";
+        String[] args = allGrades ? new String[]{subject} : new String[]{subject, grade};
+        try (Cursor c = db.rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                Lesson l = new Lesson();
+                l.id = c.getLong(0);
+                l.subject = c.getString(1);
+                l.grade = c.getString(2);
+                l.unit = c.getString(3);
+                l.title = c.getString(4);
+                l.content = c.getString(5);
+                l.keyPoints = c.getString(6);
+                list.add(l);
+            }
+        }
+        return list;
+    }
+
+    public List<VocabEntry> searchVocab(String query) {
+        List<VocabEntry> list = new ArrayList<>();
+        if (query == null || query.trim().isEmpty()) {
+            return list;
+        }
+        String q = "%" + query.trim().toLowerCase() + "%";
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT word, pos, phonetic, meaning_zh, example_en, example_zh FROM vocab "
+                        + "WHERE LOWER(word) LIKE ? OR meaning_zh LIKE ? ORDER BY word ASC LIMIT 20",
+                new String[]{q, q})) {
+            while (c.moveToNext()) {
+                VocabEntry v = new VocabEntry();
+                v.word = c.getString(0);
+                v.pos = c.getString(1);
+                v.phonetic = c.getString(2);
+                v.meaningZh = c.getString(3);
+                v.exampleEn = c.getString(4);
+                v.exampleZh = c.getString(5);
+                list.add(v);
+            }
+        }
+        return list;
+    }
+
+    public List<MathProblem> getAllMathProblems() {
+        List<MathProblem> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, topic, question, hint1, hint2, solution, answer FROM math_problems ORDER BY id ASC",
+                null)) {
+            while (c.moveToNext()) {
+                MathProblem m = new MathProblem();
+                m.id = c.getLong(0);
+                m.topic = c.getString(1);
+                m.question = c.getString(2);
+                m.hint1 = c.getString(3);
+                m.hint2 = c.getString(4);
+                m.solution = c.getString(5);
+                m.answer = c.getString(6);
+                list.add(m);
+            }
+        }
+        return list;
+    }
+
+    public QuizQuestion generateRandomVocabQuiz() {
+        List<VocabEntry> picks = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT word, pos, meaning_zh FROM vocab WHERE meaning_zh != '' ORDER BY RANDOM() LIMIT 4",
+                null)) {
+            while (c.moveToNext()) {
+                VocabEntry v = new VocabEntry();
+                v.word = c.getString(0);
+                v.pos = c.getString(1);
+                v.meaningZh = c.getString(2);
+                picks.add(v);
+            }
+        }
+        if (picks.size() < 4) return null;
+        VocabEntry target = picks.get(0);
+        java.util.Collections.shuffle(picks);
+        String[] labels = {"A", "B", "C", "D"};
+        QuizQuestion q = new QuizQuestion();
+        q.subject = "英文";
+        q.grade = "7000單字";
+        q.question = "【7000 單字隨堂測驗】請問「" + target.word + "」(" + target.pos + ") 的中文釋義為何？";
+        q.optA = picks.get(0).meaningZh;
+        q.optB = picks.get(1).meaningZh;
+        q.optC = picks.get(2).meaningZh;
+        q.optD = picks.get(3).meaningZh;
+        for (int i = 0; i < 4; i++) {
+            if (picks.get(i).word.equals(target.word)) {
+                q.correctOpt = labels[i];
+                break;
+            }
+        }
+        q.explanation = target.word + " (" + target.pos + ") ：" + target.meaningZh;
+        return q;
+    }
+
+    public void recordStudyActivity(String subject, String activityType, String detail, int durationSec, int isCorrect) {
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.TAIWAN)
+                .format(new java.util.Date());
+        ContentValues cv = new ContentValues();
+        cv.put("log_date", today);
+        cv.put("subject", subject == null ? "綜合" : subject);
+        cv.put("activity_type", activityType == null ? "學習" : activityType);
+        cv.put("detail", detail == null ? "" : detail);
+        cv.put("duration_sec", Math.max(0, durationSec));
+        cv.put("is_correct", isCorrect);
+        cv.put("created_at", System.currentTimeMillis());
+        getWritableDatabase().insert("study_logs", null, cv);
+    }
+
+    public String buildProgressReportText() {
+        SQLiteDatabase db = getReadableDatabase();
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.TAIWAN)
+                .format(new java.util.Date());
+        StringBuilder sb = new StringBuilder();
+
+        // 1. 今日與累計時間
+        int todaySec = 0;
+        int totalSec = 0;
+        try (Cursor c = db.rawQuery(
+                "SELECT COALESCE(SUM(CASE WHEN log_date = ? THEN duration_sec ELSE 0 END), 0), "
+                        + "COALESCE(SUM(duration_sec), 0) FROM study_logs",
+                new String[]{today})) {
+            if (c.moveToFirst()) {
+                todaySec = c.getInt(0);
+                totalSec = c.getInt(1);
+            }
+        }
+        sb.append("📅 今日日期：").append(today).append("\n")
+                .append("⏱️ 今日學習時間：").append(todaySec / 60).append(" 分 ").append(todaySec % 60).append(" 秒\n")
+                .append("📚 累計總學習時間：").append(totalSec / 60).append(" 分鐘\n\n");
+
+        // 2. 各科學習與測驗答對率統計
+        sb.append("【各科學習與測驗統計】\n");
+        try (Cursor c = db.rawQuery(
+                "SELECT subject, "
+                        + "SUM(CASE WHEN activity_type = '閱讀教材' THEN 1 ELSE 0 END) AS reads, "
+                        + "SUM(CASE WHEN activity_type = '隨堂測驗' THEN 1 ELSE 0 END) AS quizzes, "
+                        + "SUM(CASE WHEN activity_type = '隨堂測驗' AND is_correct = 1 THEN 1 ELSE 0 END) AS right_cnt "
+                        + "FROM study_logs GROUP BY subject ORDER BY (reads + quizzes) DESC",
+                null)) {
+            boolean hasAny = false;
+            while (c.moveToNext()) {
+                hasAny = true;
+                String subj = c.getString(0);
+                int reads = c.getInt(1);
+                int quizzes = c.getInt(2);
+                int right = c.getInt(3);
+                sb.append("• ").append(subj).append("：閱讀 ").append(reads).append(" 次");
+                if (quizzes > 0) {
+                    int pct = Math.round((right * 100f) / quizzes);
+                    sb.append("｜測驗 ").append(right).append("/").append(quizzes).append(" 題 (").append(pct).append("%)");
+                }
+                sb.append("\n");
+            }
+            if (!hasAny) {
+                sb.append("（目前尚無學習紀錄）\n");
+            }
+        }
+
+        // 3. 最近 15 筆活動紀錄
+        sb.append("\n【最近 15 筆學習明細】\n");
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.TAIWAN);
+        try (Cursor c = db.rawQuery(
+                "SELECT created_at, subject, activity_type, detail, is_correct FROM study_logs "
+                        + "ORDER BY id DESC LIMIT 15",
+                null)) {
+            while (c.moveToNext()) {
+                String t = fmt.format(new java.util.Date(c.getLong(0)));
+                String subj = c.getString(1);
+                String type = c.getString(2);
+                String detail = c.getString(3);
+                int correct = c.getInt(4);
+                String mark = (correct == 1) ? " ✅" : (correct == 0 ? " ❌" : "");
+                if (detail.length() > 26) detail = detail.substring(0, 26) + "...";
+                sb.append(t).append(" [").append(subj).append("] ").append(type)
+                        .append(" - ").append(detail).append(mark).append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    public void clearStudyLogs() {
+        getWritableDatabase().delete("study_logs", null, null);
+    }
+
+    public List<QuizQuestion> getQuizBySubjectAndGrade(String subject, String grade) {
+        List<QuizQuestion> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        boolean allGrades = (grade == null || "全部".equals(grade));
+        String sql = allGrades
+                ? "SELECT id, subject, grade, question, opt_a, opt_b, opt_c, opt_d, correct_opt, explanation FROM quiz_questions WHERE subject = ? ORDER BY grade ASC, id ASC"
+                : "SELECT id, subject, grade, question, opt_a, opt_b, opt_c, opt_d, correct_opt, explanation FROM quiz_questions WHERE subject = ? AND grade = ? ORDER BY id ASC";
+        String[] args = allGrades ? new String[]{subject} : new String[]{subject, grade};
+        try (Cursor c = db.rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                QuizQuestion q = new QuizQuestion();
+                q.id = c.getLong(0);
+                q.subject = c.getString(1);
+                q.grade = c.getString(2);
+                q.question = c.getString(3);
+                q.optA = c.getString(4);
+                q.optB = c.getString(5);
+                q.optC = c.getString(6);
+                q.optD = c.getString(7);
+                q.correctOpt = c.getString(8);
+                q.explanation = c.getString(9);
+                list.add(q);
+            }
+        }
+        return list;
+    }
+
+    /**
+     * 將雲端白名單同步下來的教材/單字/題庫寫入本地資料庫（交易保護 + upsert）。
+     */
+    public int syncFromCloudJson(JSONObject root) {
+        SQLiteDatabase db = getWritableDatabase();
+        return upsertFromJson(db, root, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    private int upsertFromJson(SQLiteDatabase db, JSONObject root, int conflictMode) {
+        int count = 0;
+        db.beginTransaction();
+        try {
+            JSONArray lessonsArr = root.optJSONArray("lessons");
+            if (lessonsArr != null) {
+                for (int i = 0; i < lessonsArr.length(); i++) {
+                    JSONObject o = lessonsArr.getJSONObject(i);
+                    String subject = o.optString("subject", "").trim();
+                    String title = o.optString("title", "").trim();
+                    if (subject.isEmpty() || title.isEmpty()) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("subject", subject);
+                    cv.put("grade", o.optString("grade", "高一"));
+                    cv.put("unit", o.optString("unit", "補充教材"));
+                    cv.put("title", title);
+                    cv.put("content", o.optString("content", ""));
+                    cv.put("key_points", o.optString("key_points", ""));
+                    db.insertWithOnConflict("lessons", null, cv, conflictMode);
+                    count++;
+                }
+            }
+            JSONArray vocabArr = root.optJSONArray("vocab");
+            if (vocabArr != null) {
+                for (int i = 0; i < vocabArr.length(); i++) {
+                    JSONObject o = vocabArr.getJSONObject(i);
+                    String word = o.optString("word", "").trim().toLowerCase();
+                    if (word.isEmpty()) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("word", word);
+                    cv.put("pos", o.optString("pos", ""));
+                    cv.put("phonetic", o.optString("phonetic", ""));
+                    cv.put("meaning_zh", o.optString("meaning_zh", ""));
+                    cv.put("example_en", o.optString("example_en", ""));
+                    cv.put("example_zh", o.optString("example_zh", ""));
+                    db.insertWithOnConflict("vocab", null, cv, conflictMode);
+                    count++;
+                }
+            }
+            JSONArray mathArr = root.optJSONArray("math_problems");
+            if (mathArr != null) {
+                for (int i = 0; i < mathArr.length(); i++) {
+                    JSONObject o = mathArr.getJSONObject(i);
+                    String question = o.optString("question", "").trim();
+                    if (question.isEmpty()) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("topic", o.optString("topic", "綜合練習"));
+                    cv.put("question", question);
+                    cv.put("hint1", o.optString("hint1", ""));
+                    cv.put("hint2", o.optString("hint2", ""));
+                    cv.put("solution", o.optString("solution", ""));
+                    cv.put("answer", o.optString("answer", ""));
+                    db.insertWithOnConflict("math_problems", null, cv, conflictMode);
+                    count++;
+                }
+            }
+            JSONArray quizArr = root.optJSONArray("quiz_questions");
+            if (quizArr != null) {
+                for (int i = 0; i < quizArr.length(); i++) {
+                    JSONObject o = quizArr.getJSONObject(i);
+                    String question = o.optString("question", "").trim();
+                    if (question.isEmpty()) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("subject", o.optString("subject", "綜合"));
+                    cv.put("grade", o.optString("grade", "高一"));
+                    cv.put("question", question);
+                    cv.put("opt_a", o.optString("opt_a", ""));
+                    cv.put("opt_b", o.optString("opt_b", ""));
+                    cv.put("opt_c", o.optString("opt_c", ""));
+                    cv.put("opt_d", o.optString("opt_d", ""));
+                    cv.put("correct_opt", o.optString("correct_opt", "A"));
+                    cv.put("explanation", o.optString("explanation", ""));
+                    db.insertWithOnConflict("quiz_questions", null, cv, conflictMode);
+                    count++;
+                }
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception e) {
+            // 交易未設為成功會自動 rollback
+        } finally {
+            db.endTransaction();
+        }
+        return count;
+    }
+}

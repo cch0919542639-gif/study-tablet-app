@@ -1,0 +1,1527 @@
+package com.study.tablet;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 高中智能學習平板主介面（橫向雙欄 Kiosk 架構）：
+ * - 左側：國文、英文、地科、數學 教材精讀與離線隨堂測驗
+ * - 右側：英漢翻譯（離線字典 + 受控 AI）、數學分步解題教學（含算式草稿紙）、AI 課業助教
+ * - 頂部：學科切換、Kiosk 鎖定狀態與管理員 PIN 碼設定
+ */
+public class MainActivity extends Activity {
+
+    private static final String PREFS_NAME = "study_tablet_prefs";
+    private static final String KEY_ENDPOINT_URL = "cloud_endpoint_url";
+    private static final String KEY_CURRICULUM_URL = "curriculum_sync_url";
+    private static final String KEY_KIOSK_ENABLED = "kiosk_enabled";
+    private static final String KEY_PIN_HASH = "admin_pin_hash";
+    private static final String KEY_PIN_SALT = "admin_pin_salt";
+    private static final String KEY_BREAK_MINS = "break_reminder_mins";
+
+    private static final String[] FOCUS_NUDGES = {
+            "💡 專注小提醒：遇到不懂的英文單字，可直接在右側「翻譯」查詢離線字典喔！",
+            "📐 專注小提醒：數學題卡住時，先試著在右側「草稿紙」畫圖列式，再點「提示 1」。",
+            "✨ 你已經專注學習一段時間了，保持現在的節奏，一步步把基礎打穩！",
+            "📝 專注小提醒：讀完一個單元後，試著切換到「隨堂測驗」檢驗自己是否真的懂了。"
+    };
+
+    private static final String[] SUBJECTS = {
+            "國文", "英文", "數學", "物理", "化學", "生物", "地科", "歷史", "地理", "公民"
+    };
+    private static final String[] GRADES = {"全部", "高一", "高二", "高三"};
+
+    private StudyDatabaseHelper dbHelper;
+    private SharedPreferences prefs;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    private String currentSubject = "國文";
+    private String currentGrade = "全部";
+    private String currentLeftMode = "lesson"; // "lesson" | "quiz"
+    private String currentRightTool = "translate"; // "translate" | "math" | "ai" | "portal"
+
+    private int selectedLessonIdx = 0;
+    private int selectedMathIdx = 0;
+    private int mathHintStep = 0; // 0=題目, 1=提示1, 2=提示2, 3=詳解與答案
+    private int selectedQuizIdx = 0;
+    private boolean vocabQuizMode = false;
+    private String lastLoggedLessonTitle = "";
+
+    private final Handler studyHandler = new Handler(Looper.getMainLooper());
+    private final Random random = new Random();
+    private int sessionSecondsSinceFlush = 0;
+    private int secondsSinceBreak = 0;
+    private int nextFocusNudgeSec = 900 + new Random().nextInt(300); // 15~20 分鐘不定時提醒
+    private boolean reminderDialogShowing = false;
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private float ttsSpeechRate = 1.0f;
+
+    private final Runnable studyTicker = new Runnable() {
+        @Override
+        public void run() {
+            sessionSecondsSinceFlush += 10;
+            secondsSinceBreak += 10;
+
+            if (sessionSecondsSinceFlush >= 60) {
+                dbHelper.recordStudyActivity(
+                        currentSubject,
+                        "專注計時",
+                        "quiz".equals(currentLeftMode) ? "隨堂練習" : "教材研讀",
+                        sessionSecondsSinceFlush,
+                        -1);
+                sessionSecondsSinceFlush = 0;
+            }
+
+            int breakMins = prefs.getInt(KEY_BREAK_MINS, 30);
+            if (!reminderDialogShowing && breakMins > 0 && secondsSinceBreak >= breakMins * 60) {
+                showBreakReminderDialog(breakMins);
+            } else if (!reminderDialogShowing && secondsSinceBreak >= nextFocusNudgeSec) {
+                nextFocusNudgeSec = secondsSinceBreak + 900 + random.nextInt(360);
+                showFocusNudgeDialog();
+            }
+
+            studyHandler.postDelayed(this, 10000);
+        }
+    };
+
+    // UI 元件參照
+    private TextView tvKioskBadge;
+    private final Button[] subjectBtns = new Button[SUBJECTS.length];
+    private LinearLayout leftContentContainer;
+    private LinearLayout rightToolContainer;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        dbHelper = new StudyDatabaseHelper(this);
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        initTts();
+
+        buildRootUi();
+        refreshLeftPanel();
+        refreshRightPanel();
+        applyKioskPolicyIfEnabled();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyKioskPolicyIfEnabled();
+        updateKioskBadge();
+        studyHandler.removeCallbacks(studyTicker);
+        studyHandler.postDelayed(studyTicker, 10000);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopSpeaking();
+        studyHandler.removeCallbacks(studyTicker);
+        if (sessionSecondsSinceFlush >= 10) {
+            dbHelper.recordStudyActivity(currentSubject, "專注計時", "離開前累計", sessionSecondsSinceFlush, -1);
+            sessionSecondsSinceFlush = 0;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (prefs.getBoolean(KEY_KIOSK_ENABLED, false)) {
+            Toast.makeText(this, "Kiosk 專注模式已鎖定，請聯絡家長/管理員解鎖", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+            tts = null;
+        }
+        studyHandler.removeCallbacksAndMessages(null);
+        executor.shutdownNow();
+        if (dbHelper != null) dbHelper.close();
+    }
+
+    // ==================== 介面建置 ====================
+
+    private void buildRootUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#F4F6F9"));
+
+        // 1. 頂部導覽列
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.parseColor("#1E293B"));
+        topBar.setPadding(dp(14), dp(8), dp(14), dp(8));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("🎓 高中智能學習系統");
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(17);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        topBar.addView(tvTitle);
+
+        tvKioskBadge = new TextView(this);
+        tvKioskBadge.setTextSize(11);
+        tvKioskBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.setMargins(dp(10), 0, dp(14), 0);
+        topBar.addView(tvKioskBadge, badgeLp);
+        updateKioskBadge();
+
+        // 10 科可水平滑動切換列
+        HorizontalScrollView subjScroll = new HorizontalScrollView(this);
+        subjScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout subjRow = new LinearLayout(this);
+        subjRow.setOrientation(LinearLayout.HORIZONTAL);
+        subjRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        for (int i = 0; i < SUBJECTS.length; i++) {
+            final String subj = SUBJECTS[i];
+            Button btn = new Button(this);
+            btn.setText(subj);
+            btn.setTextSize(13);
+            btn.setAllCaps(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            btn.setPadding(dp(12), 0, dp(12), 0);
+            btn.setOnClickListener(v -> {
+                currentSubject = subj;
+                selectedLessonIdx = 0;
+                selectedQuizIdx = 0;
+                if ("英文".equals(subj)) currentRightTool = "translate";
+                else if ("數學".equals(subj)) currentRightTool = "math";
+                updateSubjectButtonStyles();
+                refreshLeftPanel();
+                refreshRightPanel();
+            });
+            subjectBtns[i] = btn;
+            subjRow.addView(btn, lp);
+        }
+        subjScroll.addView(subjRow);
+        updateSubjectButtonStyles();
+
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        scrollLp.setMargins(0, 0, dp(8), 0);
+        topBar.addView(subjScroll, scrollLp);
+
+        Button btnSync = makeTopActionBtn("🔄 同步教材", "#0EA5E9");
+        btnSync.setOnClickListener(v -> triggerCloudSync());
+        topBar.addView(btnSync);
+
+        Button btnAdmin = makeTopActionBtn("⚙️ 管理員", "#475569");
+        LinearLayout.LayoutParams adminLp = (LinearLayout.LayoutParams) btnAdmin.getLayoutParams();
+        adminLp.setMargins(dp(8), 0, 0, 0);
+        btnAdmin.setOnClickListener(v -> openAdminPinGate());
+        topBar.addView(btnAdmin);
+
+        root.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 2. 雙欄主體（左 55% 教材與測驗，右 45% 學習工具與 AI 助教）
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+        leftContentContainer = new LinearLayout(this);
+        leftContentContainer.setOrientation(LinearLayout.VERTICAL);
+        leftContentContainer.setBackgroundDrawable(makeCardBg("#FFFFFF", "#E2E8F0"));
+        leftContentContainer.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 55f);
+        leftLp.setMargins(0, 0, dp(6), 0);
+        body.addView(leftContentContainer, leftLp);
+
+        rightToolContainer = new LinearLayout(this);
+        rightToolContainer.setOrientation(LinearLayout.VERTICAL);
+        rightToolContainer.setBackgroundDrawable(makeCardBg("#FFFFFF", "#E2E8F0"));
+        rightToolContainer.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 45f);
+        rightLp.setMargins(dp(6), 0, 0, 0);
+        body.addView(rightToolContainer, rightLp);
+
+        root.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+    }
+
+    private Button makeTopActionBtn(String text, String colorHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(12);
+        b.setAllCaps(false);
+        b.setBackgroundDrawable(makeRoundBg(colorHex, 6));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        return b;
+    }
+
+    private void updateSubjectButtonStyles() {
+        for (int i = 0; i < SUBJECTS.length; i++) {
+            boolean active = SUBJECTS[i].equals(currentSubject);
+            subjectBtns[i].setBackgroundDrawable(makeRoundBg(active ? "#2563EB" : "#334155", 6));
+            subjectBtns[i].setTextColor(active ? Color.WHITE : Color.parseColor("#CBD5E1"));
+            subjectBtns[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        }
+    }
+
+    private void updateKioskBadge() {
+        boolean locked = isInLockTaskMode() || prefs.getBoolean(KEY_KIOSK_ENABLED, false);
+        tvKioskBadge.setText(locked ? "🔒 專注鎖定中 (禁連外網)" : "🔓 練習模式");
+        tvKioskBadge.setTextColor(Color.WHITE);
+        tvKioskBadge.setBackgroundDrawable(makeRoundBg(locked ? "#059669" : "#D97706", 10));
+    }
+
+    // ==================== 左側：學科教材與隨堂測驗 ====================
+
+    private void refreshLeftPanel() {
+        leftContentContainer.removeAllViews();
+
+        // 模式切換列（教材精讀 / 隨堂測驗）
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvHeader = new TextView(this);
+        tvHeader.setText("📚 " + currentSubject + "學習區");
+        tvHeader.setTextSize(16);
+        tvHeader.setTextColor(Color.parseColor("#0F172A"));
+        tvHeader.setTypeface(null, Typeface.BOLD);
+        modeRow.addView(tvHeader, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnLessonTab = makeTabBtn("📖 教材精讀", "lesson".equals(currentLeftMode));
+        btnLessonTab.setOnClickListener(v -> {
+            currentLeftMode = "lesson";
+            refreshLeftPanel();
+        });
+        modeRow.addView(btnLessonTab);
+
+        Button btnQuizTab = makeTabBtn("📝 隨堂測驗", "quiz".equals(currentLeftMode));
+        LinearLayout.LayoutParams qLp = (LinearLayout.LayoutParams) btnQuizTab.getLayoutParams();
+        qLp.setMargins(dp(6), 0, 0, 0);
+        btnQuizTab.setOnClickListener(v -> {
+            currentLeftMode = "quiz";
+            refreshLeftPanel();
+        });
+        modeRow.addView(btnQuizTab);
+
+        leftContentContainer.addView(modeRow);
+
+        // 年級分類篩選列（全部 / 高一 / 高二 / 高三）
+        LinearLayout gradeRow = new LinearLayout(this);
+        gradeRow.setOrientation(LinearLayout.HORIZONTAL);
+        gradeRow.setGravity(Gravity.CENTER_VERTICAL);
+        gradeRow.setPadding(0, dp(8), 0, dp(4));
+
+        TextView tvGradeLabel = new TextView(this);
+        tvGradeLabel.setText("年級：");
+        tvGradeLabel.setTextSize(12);
+        tvGradeLabel.setTextColor(Color.parseColor("#64748B"));
+        gradeRow.addView(tvGradeLabel);
+
+        for (final String g : GRADES) {
+            boolean active = g.equals(currentGrade);
+            Button gBtn = new Button(this);
+            gBtn.setText(g);
+            gBtn.setTextSize(12);
+            gBtn.setAllCaps(false);
+            gBtn.setBackgroundDrawable(makeRoundBg(active ? "#0F766E" : "#F1F5F9", 6));
+            gBtn.setTextColor(active ? Color.WHITE : Color.parseColor("#475569"));
+            gBtn.setPadding(dp(12), 0, dp(12), 0);
+            LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+            gLp.setMargins(dp(4), 0, dp(4), 0);
+            gBtn.setOnClickListener(v -> {
+                currentGrade = g;
+                selectedLessonIdx = 0;
+                selectedQuizIdx = 0;
+                refreshLeftPanel();
+            });
+            gradeRow.addView(gBtn, gLp);
+        }
+        leftContentContainer.addView(gradeRow);
+
+        if ("lesson".equals(currentLeftMode)) {
+            renderLessonView();
+        } else {
+            renderQuizView();
+        }
+    }
+
+    private void renderLessonView() {
+        List<StudyDatabaseHelper.Lesson> lessons = dbHelper.getLessonsBySubjectAndGrade(currentSubject, currentGrade);
+        if (lessons.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("目前尚無「" + currentSubject + "（" + currentGrade + "）」離線教材，可切換「全部」年級或由管理員同步雲端資料。");
+            empty.setPadding(0, dp(20), 0, 0);
+            leftContentContainer.addView(empty);
+            return;
+        }
+        if (selectedLessonIdx >= lessons.size()) selectedLessonIdx = 0;
+
+        // 單元選擇按鈕列（可水平滑動）
+        HorizontalScrollView unitScroll = new HorizontalScrollView(this);
+        unitScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout selectorRow = new LinearLayout(this);
+        selectorRow.setOrientation(LinearLayout.HORIZONTAL);
+        selectorRow.setPadding(0, dp(6), 0, dp(8));
+        for (int i = 0; i < lessons.size(); i++) {
+            final int idx = i;
+            StudyDatabaseHelper.Lesson l = lessons.get(i);
+            Button b = new Button(this);
+            b.setText("[" + l.grade + "] " + l.unit + "：" + l.title);
+            b.setTextSize(12);
+            b.setAllCaps(false);
+            boolean active = (i == selectedLessonIdx);
+            b.setBackgroundDrawable(makeRoundBg(active ? "#DBEAFE" : "#F1F5F9", 6));
+            b.setTextColor(Color.parseColor(active ? "#1D4ED8" : "#475569"));
+            b.setPadding(dp(10), dp(4), dp(10), dp(4));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            lp.setMargins(0, 0, dp(6), 0);
+            b.setOnClickListener(v -> {
+                selectedLessonIdx = idx;
+                refreshLeftPanel();
+            });
+            selectorRow.addView(b, lp);
+        }
+        unitScroll.addView(selectorRow);
+        leftContentContainer.addView(unitScroll);
+
+        StudyDatabaseHelper.Lesson current = lessons.get(selectedLessonIdx);
+        if (!current.title.equals(lastLoggedLessonTitle)) {
+            lastLoggedLessonTitle = current.title;
+            dbHelper.recordStudyActivity(currentSubject, "閱讀教材", current.title, 0, -1);
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout contentBox = new LinearLayout(this);
+        contentBox.setOrientation(LinearLayout.VERTICAL);
+
+        TextView tvUnitTitle = new TextView(this);
+        tvUnitTitle.setText("[" + current.grade + "・" + current.unit + "] " + current.title);
+        tvUnitTitle.setTextSize(17);
+        tvUnitTitle.setTypeface(null, Typeface.BOLD);
+        tvUnitTitle.setTextColor(Color.parseColor("#1E293B"));
+        tvUnitTitle.setPadding(0, dp(4), 0, dp(8));
+        contentBox.addView(tvUnitTitle);
+
+        if ("英文".equals(currentSubject)) {
+            LinearLayout ttsRow = new LinearLayout(this);
+            ttsRow.setOrientation(LinearLayout.HORIZONTAL);
+            ttsRow.setPadding(0, 0, 0, dp(8));
+            Button btnReadLesson = makeActionBtn("🔊 朗讀英文內容", "#0369A1");
+            btnReadLesson.setOnClickListener(v -> speakEnglish(extractEnglishForTts(current.content + "\n" + current.keyPoints)));
+            Button btnStopRead = makeActionBtn("⏹️ 停止", "#64748B");
+            ((LinearLayout.LayoutParams) btnStopRead.getLayoutParams()).setMargins(dp(8), 0, 0, 0);
+            btnStopRead.setOnClickListener(v -> stopSpeaking());
+            ttsRow.addView(btnReadLesson);
+            ttsRow.addView(btnStopRead);
+            contentBox.addView(ttsRow);
+        }
+
+        TextView tvBody = new TextView(this);
+        tvBody.setText(current.content);
+        tvBody.setTextSize(15);
+        tvBody.setLineSpacing(dp(4), 1.15f);
+        tvBody.setTextColor(Color.parseColor("#334155"));
+        tvBody.setTextIsSelectable(true);
+        tvBody.setBackgroundDrawable(makeRoundBg("#F8FAFC", 8));
+        tvBody.setPadding(dp(12), dp(12), dp(12), dp(12));
+        contentBox.addView(tvBody);
+
+        TextView tvKeyHeader = new TextView(this);
+        tvKeyHeader.setText("💡 重點整理與解析");
+        tvKeyHeader.setTextSize(14);
+        tvKeyHeader.setTypeface(null, Typeface.BOLD);
+        tvKeyHeader.setTextColor(Color.parseColor("#0F766E"));
+        tvKeyHeader.setPadding(0, dp(12), 0, dp(4));
+        contentBox.addView(tvKeyHeader);
+
+        TextView tvKeys = new TextView(this);
+        tvKeys.setText(current.keyPoints);
+        tvKeys.setTextSize(14);
+        tvKeys.setLineSpacing(dp(3), 1.1f);
+        tvKeys.setTextColor(Color.parseColor("#134E4A"));
+        tvKeys.setTextIsSelectable(true);
+        tvKeys.setBackgroundDrawable(makeRoundBg("#F0FDFA", 8));
+        tvKeys.setPadding(dp(12), dp(10), dp(12), dp(10));
+        contentBox.addView(tvKeys);
+
+        scroll.addView(contentBox);
+        leftContentContainer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    private void renderQuizView() {
+        List<StudyDatabaseHelper.QuizQuestion> list = dbHelper.getQuizBySubjectAndGrade(currentSubject, currentGrade);
+        StudyDatabaseHelper.QuizQuestion q = null;
+        if (vocabQuizMode && "英文".equals(currentSubject)) {
+            q = dbHelper.generateRandomVocabQuiz();
+        } else if (!list.isEmpty()) {
+            if (selectedQuizIdx >= list.size()) selectedQuizIdx = 0;
+            q = list.get(selectedQuizIdx);
+        }
+
+        if (q == null) {
+            TextView empty = new TextView(this);
+            empty.setText("目前尚無「" + currentSubject + "（" + currentGrade + "）」測驗題目，請切換「全部」年級查看。");
+            empty.setPadding(0, dp(20), 0, 0);
+            leftContentContainer.addView(empty);
+            return;
+        }
+        final StudyDatabaseHelper.QuizQuestion activeQ = q;
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, 0);
+
+        if ("英文".equals(currentSubject)) {
+            LinearLayout vRow = new LinearLayout(this);
+            vRow.setOrientation(LinearLayout.HORIZONTAL);
+            vRow.setPadding(0, 0, 0, dp(8));
+            Button btnCeec = makeTabBtn("📝 歷屆學測題 (" + list.size() + ")", !vocabQuizMode);
+            btnCeec.setOnClickListener(v -> { vocabQuizMode = false; refreshLeftPanel(); });
+            Button btnVocab = makeTabBtn("🎯 7000 單字無限測驗", vocabQuizMode);
+            ((LinearLayout.LayoutParams) btnVocab.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+            btnVocab.setOnClickListener(v -> { vocabQuizMode = true; refreshLeftPanel(); });
+            vRow.addView(btnCeec);
+            vRow.addView(btnVocab);
+            box.addView(vRow);
+        }
+
+        TextView tvProgress = new TextView(this);
+        tvProgress.setText(vocabQuizMode && "英文".equals(currentSubject)
+                ? "隨機出題模式（5,479 字庫）"
+                : "第 " + (selectedQuizIdx + 1) + " / " + list.size() + " 題（" + currentSubject + "・" + q.grade + "）");
+        tvProgress.setTextSize(13);
+        tvProgress.setTextColor(Color.parseColor("#64748B"));
+        box.addView(tvProgress);
+
+        TextView tvQuestion = new TextView(this);
+        tvQuestion.setText(q.question);
+        tvQuestion.setTextSize(16);
+        tvQuestion.setTypeface(null, Typeface.BOLD);
+        tvQuestion.setTextColor(Color.parseColor("#0F172A"));
+        tvQuestion.setPadding(0, dp(8), 0, dp(12));
+        box.addView(tvQuestion);
+
+        if ("英文".equals(currentSubject)) {
+            Button btnSpeakQ = makeActionBtn("🔊 朗讀英文題目", "#0369A1");
+            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            spLp.setMargins(0, 0, 0, dp(10));
+            btnSpeakQ.setOnClickListener(v -> speakEnglish(extractEnglishForTts(activeQ.question)));
+            box.addView(btnSpeakQ, spLp);
+        }
+
+        final TextView tvFeedback = new TextView(this);
+        tvFeedback.setTextSize(14);
+        tvFeedback.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tvFeedback.setVisibility(View.GONE);
+
+        String[] labels = {"A", "B", "C", "D"};
+        String[] opts = {q.optA, q.optB, q.optC, q.optD};
+        for (int i = 0; i < 4; i++) {
+            final String choice = labels[i];
+            Button optBtn = new Button(this);
+            optBtn.setText(choice + ". " + opts[i]);
+            optBtn.setAllCaps(false);
+            optBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            optBtn.setTextSize(14);
+            optBtn.setTextColor(Color.parseColor("#1E293B"));
+            optBtn.setBackgroundDrawable(makeCardBg("#F8FAFC", "#CBD5E1"));
+            optBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, 0, dp(8));
+            optBtn.setOnClickListener(v -> {
+                boolean isRight = choice.equalsIgnoreCase(activeQ.correctOpt);
+                dbHelper.recordStudyActivity(currentSubject, "隨堂測驗", activeQ.question, 0, isRight ? 1 : 0);
+                tvFeedback.setVisibility(View.VISIBLE);
+                tvFeedback.setBackgroundDrawable(makeRoundBg(isRight ? "#DCFCE7" : "#FEE2E2", 8));
+                tvFeedback.setTextColor(Color.parseColor(isRight ? "#166534" : "#991B1B"));
+                tvFeedback.setText((isRight ? "✅ 答對了！\n" : "❌ 再想想看，正確答案是 " + activeQ.correctOpt + "。\n")
+                        + "【解析】" + activeQ.explanation);
+            });
+            box.addView(optBtn, lp);
+        }
+
+        box.addView(tvFeedback);
+
+        if (vocabQuizMode && "英文".equals(currentSubject) || list.size() > 1) {
+            Button btnNext = makeTabBtn("下一題 ➡️", true);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+            nLp.setMargins(0, dp(10), 0, 0);
+            btnNext.setOnClickListener(v -> {
+                if (!vocabQuizMode && !list.isEmpty()) {
+                    selectedQuizIdx = (selectedQuizIdx + 1) % list.size();
+                }
+                refreshLeftPanel();
+            });
+            box.addView(btnNext, nLp);
+        }
+
+        scroll.addView(box);
+        leftContentContainer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    // ==================== 右側：翻譯、數學解題教學與 AI 助教 ====================
+
+    private void refreshRightPanel() {
+        rightToolContainer.removeAllViews();
+
+        LinearLayout toolTabs = new LinearLayout(this);
+        toolTabs.setOrientation(LinearLayout.HORIZONTAL);
+        toolTabs.setPadding(0, 0, 0, dp(8));
+
+        Button t1 = makeTabBtn("🔤 翻譯", "translate".equals(currentRightTool));
+        t1.setOnClickListener(v -> { currentRightTool = "translate"; refreshRightPanel(); });
+        toolTabs.addView(t1);
+
+        Button t2 = makeTabBtn("📐 數學解題", "math".equals(currentRightTool));
+        ((LinearLayout.LayoutParams) t2.getLayoutParams()).setMargins(dp(4), 0, dp(4), 0);
+        t2.setOnClickListener(v -> { currentRightTool = "math"; refreshRightPanel(); });
+        toolTabs.addView(t2);
+
+        Button t3 = makeTabBtn("🤖 AI 助教", "ai".equals(currentRightTool));
+        ((LinearLayout.LayoutParams) t3.getLayoutParams()).setMargins(0, 0, dp(4), 0);
+        t3.setOnClickListener(v -> { currentRightTool = "ai"; refreshRightPanel(); });
+        toolTabs.addView(t3);
+
+        Button t4 = makeTabBtn("🌐 均一/酷課雲", "portal".equals(currentRightTool));
+        t4.setOnClickListener(v -> { currentRightTool = "portal"; refreshRightPanel(); });
+        toolTabs.addView(t4);
+
+        rightToolContainer.addView(toolTabs);
+
+        if ("translate".equals(currentRightTool)) {
+            renderTranslateTool();
+        } else if ("math".equals(currentRightTool)) {
+            renderMathTutorTool();
+        } else if ("ai".equals(currentRightTool)) {
+            renderAiTutorTool();
+        } else {
+            renderPortalTool();
+        }
+    }
+
+    private void renderTranslateTool() {
+        final EditText etInput = new EditText(this);
+        etInput.setHint("輸入英文單字（離線字典）或句子（AI 語境翻譯）");
+        etInput.setTextSize(14);
+        etInput.setBackgroundDrawable(makeCardBg("#F8FAFC", "#CBD5E1"));
+        etInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        etInput.setMaxLines(3);
+        rightToolContainer.addView(etInput);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, dp(8), 0, dp(8));
+
+        Button btnOffline = makeActionBtn("📖 離線字典", "#0F766E");
+        Button btnSpeakInput = makeActionBtn("🔊 朗讀", "#0369A1");
+        ((LinearLayout.LayoutParams) btnSpeakInput.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+        final Button btnRate = makeActionBtn(ttsSpeechRate < 0.9f ? "🐢 0.75x" : "⚡ 1.0x", "#475569");
+        ((LinearLayout.LayoutParams) btnRate.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+        Button btnAiTrans = makeActionBtn("🤖 AI 解析", "#2563EB");
+        ((LinearLayout.LayoutParams) btnAiTrans.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+
+        btnRow.addView(btnOffline);
+        btnRow.addView(btnSpeakInput);
+        btnRow.addView(btnRate);
+        btnRow.addView(btnAiTrans);
+        rightToolContainer.addView(btnRow);
+
+        ScrollView scroll = new ScrollView(this);
+        final LinearLayout resultBox = new LinearLayout(this);
+        resultBox.setOrientation(LinearLayout.VERTICAL);
+
+        final TextView tvOut = new TextView(this);
+        tvOut.setText("提示：無網路時可查詢內建高中核心單字庫（例如：analyze, hypothesis, sustainable, phenomenon），或輸入任何英文單字/例句點擊「🔊 朗讀」聽標準發音。");
+        tvOut.setTextSize(14);
+        tvOut.setLineSpacing(dp(3), 1.15f);
+        tvOut.setTextColor(Color.parseColor("#334155"));
+        tvOut.setBackgroundDrawable(makeRoundBg("#F8FAFC", 8));
+        tvOut.setPadding(dp(12), dp(12), dp(12), dp(12));
+        tvOut.setTextIsSelectable(true);
+        resultBox.addView(tvOut);
+        scroll.addView(resultBox);
+        rightToolContainer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        btnSpeakInput.setOnClickListener(v -> {
+            String q = etInput.getText().toString().trim();
+            if (q.isEmpty()) {
+                Toast.makeText(this, "請先輸入英文單字、詞組或例句", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            speakEnglish(q);
+        });
+
+        btnRate.setOnClickListener(v -> {
+            ttsSpeechRate = (ttsSpeechRate < 0.9f) ? 1.0f : 0.75f;
+            btnRate.setText(ttsSpeechRate < 0.9f ? "🐢 0.75x" : "⚡ 1.0x");
+            Toast.makeText(this, "語速已切換為 " + ttsSpeechRate + "x", Toast.LENGTH_SHORT).show();
+        });
+
+        btnOffline.setOnClickListener(v -> {
+            String q = etInput.getText().toString().trim();
+            if (q.isEmpty()) {
+                Toast.makeText(this, "請先輸入單字或中文關鍵字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            resultBox.removeAllViews();
+            List<StudyDatabaseHelper.VocabEntry> res = dbHelper.searchVocab(q);
+            if (res.isEmpty()) {
+                tvOut.setText("離線字典查無「" + q + "」。\n若已連線且管理員已設定代理端點，可點擊「🤖 AI 解析」。");
+                resultBox.addView(tvOut);
+                return;
+            }
+            for (final StudyDatabaseHelper.VocabEntry entry : res) {
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundDrawable(makeRoundBg("#F8FAFC", 8));
+                card.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cLp.setMargins(0, 0, 0, dp(8));
+
+                TextView tvEntry = new TextView(this);
+                StringBuilder sb = new StringBuilder();
+                sb.append("【").append(entry.word).append("】 ").append(entry.pos)
+                        .append(" ").append(entry.phonetic).append("\n")
+                        .append("釋義：").append(entry.meaningZh);
+                if (!entry.exampleEn.isEmpty()) {
+                    sb.append("\n例句：").append(entry.exampleEn);
+                }
+                if (!entry.exampleZh.isEmpty()) {
+                    sb.append("\n翻譯：").append(entry.exampleZh);
+                }
+                tvEntry.setText(sb.toString());
+                tvEntry.setTextSize(14);
+                tvEntry.setLineSpacing(dp(3), 1.15f);
+                tvEntry.setTextColor(Color.parseColor("#1E293B"));
+                tvEntry.setTextIsSelectable(true);
+                card.addView(tvEntry);
+
+                LinearLayout speakRow = new LinearLayout(this);
+                speakRow.setOrientation(LinearLayout.HORIZONTAL);
+                speakRow.setPadding(0, dp(6), 0, 0);
+                Button btnSayWord = makeActionBtn("🔊 唸單字", "#0369A1");
+                btnSayWord.setOnClickListener(sv -> speakEnglish(entry.word));
+                speakRow.addView(btnSayWord);
+
+                if (!entry.exampleEn.isEmpty()) {
+                    Button btnSayEx = makeActionBtn("🔊 唸例句", "#0F766E");
+                    ((LinearLayout.LayoutParams) btnSayEx.getLayoutParams()).setMargins(dp(8), 0, 0, 0);
+                    btnSayEx.setOnClickListener(sv -> speakEnglish(entry.exampleEn));
+                    speakRow.addView(btnSayEx);
+                }
+                card.addView(speakRow);
+                resultBox.addView(card, cLp);
+            }
+        });
+
+        btnAiTrans.setOnClickListener(v -> {
+            String q = etInput.getText().toString().trim();
+            if (q.isEmpty()) {
+                Toast.makeText(this, "請先輸入欲翻譯的單字或句子", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            resultBox.removeAllViews();
+            resultBox.addView(tvOut);
+            runAiRequest("translate", currentSubject, q, tvOut);
+        });
+    }
+
+    private void renderMathTutorTool() {
+        List<StudyDatabaseHelper.MathProblem> problems = dbHelper.getAllMathProblems();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        if (!problems.isEmpty()) {
+            if (selectedMathIdx >= problems.size()) selectedMathIdx = 0;
+            StudyDatabaseHelper.MathProblem mp = problems.get(selectedMathIdx);
+
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView tvTopic = new TextView(this);
+            tvTopic.setText("例題 " + (selectedMathIdx + 1) + "/" + problems.size() + "｜" + mp.topic);
+            tvTopic.setTextSize(13);
+            tvTopic.setTypeface(null, Typeface.BOLD);
+            tvTopic.setTextColor(Color.parseColor("#1D4ED8"));
+            headerRow.addView(tvTopic, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button btnSwitch = makeTabBtn("換下一題 ➡️", false);
+            btnSwitch.setOnClickListener(v -> {
+                selectedMathIdx = (selectedMathIdx + 1) % problems.size();
+                mathHintStep = 0;
+                refreshRightPanel();
+            });
+            headerRow.addView(btnSwitch);
+            box.addView(headerRow);
+
+            TextView tvQ = new TextView(this);
+            tvQ.setText(mp.question);
+            tvQ.setTextSize(15);
+            tvQ.setTextColor(Color.parseColor("#0F172A"));
+            tvQ.setBackgroundDrawable(makeRoundBg("#EFF6FF", 8));
+            tvQ.setPadding(dp(10), dp(10), dp(10), dp(10));
+            LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            qLp.setMargins(0, dp(6), 0, dp(8));
+            box.addView(tvQ, qLp);
+
+            // 分步引導按鈕列
+            LinearLayout stepBtns = new LinearLayout(this);
+            stepBtns.setOrientation(LinearLayout.HORIZONTAL);
+            Button bH1 = makeTabBtn("💡 提示 1", mathHintStep >= 1);
+            Button bH2 = makeTabBtn("💡 提示 2", mathHintStep >= 2);
+            Button bSol = makeTabBtn("📝 完整詳解", mathHintStep >= 3);
+            ((LinearLayout.LayoutParams) bH2.getLayoutParams()).setMargins(dp(6), 0, dp(6), 0);
+            bH1.setOnClickListener(v -> { mathHintStep = 1; refreshRightPanel(); });
+            bH2.setOnClickListener(v -> { mathHintStep = 2; refreshRightPanel(); });
+            bSol.setOnClickListener(v -> { mathHintStep = 3; refreshRightPanel(); });
+            stepBtns.addView(bH1);
+            stepBtns.addView(bH2);
+            stepBtns.addView(bSol);
+            box.addView(stepBtns);
+
+            if (mathHintStep >= 1) {
+                StringBuilder sb = new StringBuilder();
+                sb.append(mp.hint1);
+                if (mathHintStep >= 2) sb.append("\n\n").append(mp.hint2);
+                if (mathHintStep >= 3) {
+                    sb.append("\n\n【完整推導】\n").append(mp.solution)
+                            .append("\n\n✅ 答案：").append(mp.answer);
+                }
+                TextView tvHintOut = new TextView(this);
+                tvHintOut.setText(sb.toString());
+                tvHintOut.setTextSize(14);
+                tvHintOut.setTextColor(Color.parseColor("#1E293B"));
+                tvHintOut.setBackgroundDrawable(makeRoundBg("#FEFCE8", 8));
+                tvHintOut.setPadding(dp(10), dp(10), dp(10), dp(10));
+                LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                hLp.setMargins(0, dp(8), 0, dp(8));
+                box.addView(tvHintOut, hLp);
+            }
+        }
+
+        // 手寫算式草稿區
+        LinearLayout padHeader = new LinearLayout(this);
+        padHeader.setOrientation(LinearLayout.HORIZONTAL);
+        padHeader.setGravity(Gravity.CENTER_VERTICAL);
+        padHeader.setPadding(0, dp(8), 0, dp(4));
+
+        TextView tvPad = new TextView(this);
+        tvPad.setText("✏️ 算式手寫草稿紙");
+        tvPad.setTextSize(13);
+        tvPad.setTypeface(null, Typeface.BOLD);
+        tvPad.setTextColor(Color.parseColor("#475569"));
+        padHeader.addView(tvPad, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final ScratchpadView scratchpad = new ScratchpadView(this);
+        Button btnClearPad = makeTabBtn("清除草稿", false);
+        btnClearPad.setOnClickListener(v -> scratchpad.clear());
+        padHeader.addView(btnClearPad);
+        box.addView(padHeader);
+
+        scratchpad.setBackgroundDrawable(makeCardBg("#FFFFFF", "#CBD5E1"));
+        box.addView(scratchpad, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160)));
+
+        // AI 自訂數學題目求解
+        final EditText etMathAi = new EditText(this);
+        etMathAi.setHint("或輸入其他數學題目，讓 AI 分步引導教學...");
+        etMathAi.setTextSize(13);
+        etMathAi.setBackgroundDrawable(makeCardBg("#F8FAFC", "#CBD5E1"));
+        etMathAi.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.setMargins(0, dp(10), 0, dp(6));
+        box.addView(etMathAi, etLp);
+
+        Button btnAskMathAi = makeActionBtn("🤖 請 AI 分步講解這題", "#2563EB");
+        box.addView(btnAskMathAi);
+
+        final TextView tvMathAiOut = new TextView(this);
+        tvMathAiOut.setTextSize(13);
+        tvMathAiOut.setTextColor(Color.parseColor("#1E293B"));
+        tvMathAiOut.setPadding(dp(8), dp(8), dp(8), dp(8));
+        tvMathAiOut.setVisibility(View.GONE);
+        box.addView(tvMathAiOut);
+
+        btnAskMathAi.setOnClickListener(v -> {
+            String q = etMathAi.getText().toString().trim();
+            if (q.isEmpty()) {
+                Toast.makeText(this, "請先輸入數學題目", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            tvMathAiOut.setVisibility(View.VISIBLE);
+            runAiRequest("math_step", "數學", q, tvMathAiOut);
+        });
+
+        scroll.addView(box);
+        rightToolContainer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    private void renderAiTutorTool() {
+        TextView tvNotice = new TextView(this);
+        tvNotice.setText("🛡️ AI 課業助教（僅限高中 10 科課業輔導，已封鎖娛樂與外部網站）");
+        tvNotice.setTextSize(12);
+        tvNotice.setTextColor(Color.parseColor("#0F766E"));
+        tvNotice.setBackgroundDrawable(makeRoundBg("#F0FDFA", 6));
+        tvNotice.setPadding(dp(10), dp(8), dp(10), dp(8));
+        rightToolContainer.addView(tvNotice);
+
+        final EditText etPrompt = new EditText(this);
+        etPrompt.setHint("向 AI 詢問「" + currentSubject + "」課業問題...");
+        etPrompt.setTextSize(14);
+        etPrompt.setBackgroundDrawable(makeCardBg("#F8FAFC", "#CBD5E1"));
+        etPrompt.setPadding(dp(10), dp(8), dp(10), dp(8));
+        etPrompt.setMaxLines(4);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.setMargins(0, dp(8), 0, dp(8));
+        rightToolContainer.addView(etPrompt, etLp);
+
+        Button btnAsk = makeActionBtn("📤 送出課業提問 (" + currentSubject + ")", "#2563EB");
+        rightToolContainer.addView(btnAsk);
+
+        ScrollView scroll = new ScrollView(this);
+        final TextView tvReply = new TextView(this);
+        tvReply.setText("AI 助教回覆將顯示於此。\n若目前無網路或未設定雲端端點，請切換至「國文/英文/地科/數學」離線教材與「離線字典」。");
+        tvReply.setTextSize(14);
+        tvReply.setLineSpacing(dp(3), 1.15f);
+        tvReply.setTextColor(Color.parseColor("#334155"));
+        tvReply.setBackgroundDrawable(makeRoundBg("#F8FAFC", 8));
+        tvReply.setPadding(dp(12), dp(12), dp(12), dp(12));
+        tvReply.setTextIsSelectable(true);
+        scroll.addView(tvReply);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        scLp.setMargins(0, dp(8), 0, 0);
+        rightToolContainer.addView(scroll, scLp);
+
+        btnAsk.setOnClickListener(v -> {
+            String q = etPrompt.getText().toString().trim();
+            if (q.isEmpty()) {
+                Toast.makeText(this, "請輸入課業問題", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            runAiRequest("study_qa", currentSubject, q, tvReply);
+        });
+    }
+
+    private void renderPortalTool() {
+        TextView tvNotice = new TextView(this);
+        tvNotice.setText("🔒 嚴格白名單：僅限均一、酷課雲、三民雲端學院，已封鎖 YouTube 與所有外部網站。");
+        tvNotice.setTextSize(11);
+        tvNotice.setTextColor(Color.parseColor("#0F766E"));
+        tvNotice.setBackgroundDrawable(makeRoundBg("#F0FDFA", 6));
+        tvNotice.setPadding(dp(8), dp(6), dp(8), dp(6));
+        rightToolContainer.addView(tvNotice);
+
+        HorizontalScrollView navScroll = new HorizontalScrollView(this);
+        navScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setPadding(0, dp(6), 0, dp(6));
+
+        final WebView webView = new WebView(this);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setSupportMultipleWindows(false);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (!isWhitelistedLearningUrl(url)) {
+                    Toast.makeText(MainActivity.this, "⛔ 已封鎖外部網站（僅限白名單學習平台）", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        Button btnJunyi = makeActionBtn("📘 均一", "#16A34A");
+        btnJunyi.setTextSize(12);
+        btnJunyi.setOnClickListener(v -> webView.loadUrl("https://www.junyiacademy.org/highschool"));
+
+        Button btnCooc = makeActionBtn("🏛️ 酷課雲", "#0284C7");
+        btnCooc.setTextSize(12);
+        ((LinearLayout.LayoutParams) btnCooc.getLayoutParams()).setMargins(dp(5), 0, dp(5), 0);
+        btnCooc.setOnClickListener(v -> webView.loadUrl("https://cooc.tp.edu.tw/"));
+
+        Button btnSanmin = makeActionBtn("🏫 三民雲端", "#7C3AED");
+        btnSanmin.setTextSize(12);
+        ((LinearLayout.LayoutParams) btnSanmin.getLayoutParams()).setMargins(0, 0, dp(5), 0);
+        btnSanmin.setOnClickListener(v -> webView.loadUrl("https://affairs.kh.edu.tw/8498"));
+
+        Button btnBack = makeTabBtn("⬅️", false);
+        btnBack.setOnClickListener(v -> {
+            if (webView.canGoBack()) webView.goBack();
+        });
+
+        Button btnReload = makeTabBtn("🔄", false);
+        ((LinearLayout.LayoutParams) btnReload.getLayoutParams()).setMargins(dp(4), 0, 0, 0);
+        btnReload.setOnClickListener(v -> webView.reload());
+
+        navBar.addView(btnJunyi);
+        navBar.addView(btnCooc);
+        navBar.addView(btnSanmin);
+        navBar.addView(btnBack);
+        navBar.addView(btnReload);
+        navScroll.addView(navBar);
+        rightToolContainer.addView(navScroll);
+
+        webView.loadUrl("https://www.junyiacademy.org/highschool");
+        rightToolContainer.addView(webView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    /**
+     * 嚴格驗證網址是否屬於允許的高中學習平台白名單，杜絕跳轉 YouTube 或其他外部網站。
+     */
+    private static boolean isWhitelistedLearningUrl(String urlStr) {
+        if (urlStr == null) return false;
+        try {
+            Uri uri = Uri.parse(urlStr);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (host == null) return false;
+            host = host.toLowerCase();
+            if (host.contains("youtube.com") || host.contains("youtu.be")) {
+                return false;
+            }
+            if (host.equals("affairs.kh.edu.tw")) {
+                String path = uri.getPath();
+                return path != null && path.startsWith("/8498");
+            }
+            return host.equals("junyiacademy.org") || host.endsWith(".junyiacademy.org")
+                    || host.equals("cooc.tp.edu.tw") || host.endsWith(".cooc.tp.edu.tw")
+                    || host.endsWith(".tp.edu.tw")
+                    || host.equals("teamslite.com.tw") || host.endsWith(".teamslite.com.tw")
+                    || host.equals("teams.com.tw") || host.endsWith(".teams.com.tw")
+                    || host.equals("kschool.com.tw") || host.endsWith(".kschool.com.tw")
+                    || host.equals("oidc.tanet.edu.tw")
+                    || host.equals("accounts.google.com");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void runAiRequest(String mode, String subject, String prompt, TextView targetOut) {
+        String endpoint = prefs.getString(KEY_ENDPOINT_URL, "");
+        targetOut.setText("⏳ AI 助教思考中...");
+        executor.execute(() -> {
+            StudyCloudClient.Result res = StudyCloudClient.askAiTutor(endpoint, mode, subject, prompt);
+            runOnUiThread(() -> {
+                if (res.ok) {
+                    targetOut.setText(res.message);
+                } else {
+                    targetOut.setText("⚠️ " + res.message);
+                }
+            });
+        });
+    }
+
+    // ==================== 雲端白名單同步與管理員 PIN 控制 ====================
+
+    private void triggerCloudSync() {
+        String syncUrl = prefs.getString(KEY_CURRICULUM_URL, "").trim();
+        if (syncUrl.isEmpty()) {
+            syncUrl = prefs.getString(KEY_ENDPOINT_URL, "").trim();
+        }
+        if (!StudyCloudClient.isValidHttpsEndpoint(syncUrl)) {
+            Toast.makeText(this, "尚未設定 HTTPS 遠端教材網址（GitHub JSON 或 Apps Script），請先由管理員設定", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String targetUrl = syncUrl;
+        Toast.makeText(this, "正在從遠端下載最新教材與題庫...", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            StudyCloudClient.Result res = StudyCloudClient.fetchCurriculum(targetUrl);
+            int count = (res.ok && res.json != null) ? dbHelper.syncFromCloudJson(res.json) : 0;
+            runOnUiThread(() -> {
+                if (res.ok) {
+                    Toast.makeText(this, "✅ 遠端同步完成，共更新 " + count + " 筆資料", Toast.LENGTH_LONG).show();
+                    refreshLeftPanel();
+                } else {
+                    Toast.makeText(this, "⚠️ " + res.message, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    private void openAdminPinGate() {
+        boolean hasPin = prefs.contains(KEY_PIN_HASH) && prefs.contains(KEY_PIN_SALT);
+        final EditText etPin = new EditText(this);
+        etPin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        etPin.setHint(hasPin ? "請輸入管理員 PIN 碼" : "首次使用：請設定 4~8 位數管理員 PIN 碼");
+
+        new AlertDialog.Builder(this)
+                .setTitle(hasPin ? "🔐 管理員驗證" : "🔑 設定管理員 PIN 碼")
+                .setView(etPin)
+                .setPositiveButton("確定", (d, w) -> {
+                    String pin = etPin.getText().toString().trim();
+                    if (!pin.matches("\\d{4,8}")) {
+                        Toast.makeText(this, "PIN 碼須為 4 到 8 位數字", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!hasPin) {
+                        saveAdminPin(pin);
+                        Toast.makeText(this, "管理員 PIN 碼已設定", Toast.LENGTH_SHORT).show();
+                        openAdminSettingsDialog();
+                    } else if (verifyAdminPin(pin)) {
+                        openAdminSettingsDialog();
+                    } else {
+                        Toast.makeText(this, "❌ PIN 碼錯誤", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void openAdminSettingsDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        TextView tvInfo = new TextView(this);
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        boolean isOwner = dpm != null && dpm.isDeviceOwnerApp(getPackageName());
+        tvInfo.setText("Device Owner 狀態：" + (isOwner ? "✅ 已啟用（完整鎖機）" : "⚠️ 未啟用（僅支援一般螢幕釘選）"));
+        tvInfo.setTextSize(13);
+        tvInfo.setPadding(0, 0, 0, dp(10));
+        layout.addView(tvInfo);
+
+        TextView tvSyncLabel = new TextView(this);
+        tvSyncLabel.setText("遠端教材／題庫下載網址（GitHub Raw JSON 或 Apps Script）：");
+        tvSyncLabel.setTextSize(13);
+        layout.addView(tvSyncLabel);
+
+        final EditText etCurriculumUrl = new EditText(this);
+        etCurriculumUrl.setText(prefs.getString(KEY_CURRICULUM_URL, ""));
+        etCurriculumUrl.setHint("https://raw.githubusercontent.com/<帳號>/<Repo>/main/app/src/main/assets/curriculum_seed.json");
+        etCurriculumUrl.setTextSize(12);
+        layout.addView(etCurriculumUrl);
+
+        TextView tvUrlLabel = new TextView(this);
+        tvUrlLabel.setText("AI 課業助教代理端點（Apps Script，選填）：");
+        tvUrlLabel.setTextSize(13);
+        tvUrlLabel.setPadding(0, dp(6), 0, 0);
+        layout.addView(tvUrlLabel);
+
+        final EditText etUrl = new EditText(this);
+        etUrl.setText(prefs.getString(KEY_ENDPOINT_URL, ""));
+        etUrl.setHint("https://script.google.com/macros/s/.../exec");
+        etUrl.setTextSize(12);
+        layout.addView(etUrl);
+
+        boolean kioskOn = prefs.getBoolean(KEY_KIOSK_ENABLED, false);
+        int breakMins = prefs.getInt(KEY_BREAK_MINS, 30);
+
+        Button btnProgress = makeActionBtn("📊 查看學生學習進度報告（免連網）", "#0F766E");
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        pLp.setMargins(0, dp(10), 0, dp(6));
+        btnProgress.setOnClickListener(v -> showProgressReportDialog());
+        layout.addView(btnProgress, pLp);
+
+        Button btnBreakSetting = makeTabBtn("🌿 休息提醒間隔：目前 " + (breakMins == 0 ? "關閉" : breakMins + " 分鐘") + "（點擊切換）", false);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        bLp.setMargins(0, 0, 0, dp(4));
+        btnBreakSetting.setOnClickListener(v -> {
+            int cur = prefs.getInt(KEY_BREAK_MINS, 30);
+            int next = (cur == 30) ? 45 : (cur == 45 ? 20 : (cur == 20 ? 0 : 30));
+            prefs.edit().putInt(KEY_BREAK_MINS, next).apply();
+            btnBreakSetting.setText("🌿 休息提醒間隔：目前 " + (next == 0 ? "關閉" : next + " 分鐘") + "（點擊切換）");
+        });
+        layout.addView(btnBreakSetting, bLp);
+
+        new AlertDialog.Builder(this)
+                .setTitle("⚙️ 家長 / 管理員設定")
+                .setView(layout)
+                .setPositiveButton("儲存設定", (d, w) -> {
+                    String syncUrl = etCurriculumUrl.getText().toString().trim();
+                    String url = etUrl.getText().toString().trim();
+                    if (!syncUrl.isEmpty() && !StudyCloudClient.isValidHttpsEndpoint(syncUrl)) {
+                        Toast.makeText(this, "❌ 教材網址僅允許 https:// 開頭", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (!url.isEmpty() && !StudyCloudClient.isValidHttpsEndpoint(url)) {
+                        Toast.makeText(this, "❌ AI 端點僅允許 https:// 開頭", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    prefs.edit()
+                            .putString(KEY_CURRICULUM_URL, syncUrl)
+                            .putString(KEY_ENDPOINT_URL, url)
+                            .apply();
+                    Toast.makeText(this, "✅ 設定已儲存", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton(kioskOn ? "🔓 解除 Kiosk 鎖機" : "🔒 啟用 Kiosk 鎖機", (d, w) -> {
+                    boolean nextState = !kioskOn;
+                    prefs.edit().putBoolean(KEY_KIOSK_ENABLED, nextState).apply();
+                    if (nextState) {
+                        applyKioskPolicyIfEnabled();
+                    } else {
+                        try {
+                            stopLockTask();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    updateKioskBadge();
+                    Toast.makeText(this, nextState ? "已啟用 Kiosk 專注鎖機" : "已解除 Kiosk 鎖機", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("關閉", null)
+                .show();
+    }
+
+    private void showProgressReportDialog() {
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(dbHelper.buildProgressReportText());
+        tv.setTextSize(14);
+        tv.setLineSpacing(dp(3), 1.15f);
+        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
+        tv.setTextIsSelectable(true);
+        sv.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle("📊 學生學習進度報告（本地離線紀錄）")
+                .setView(sv)
+                .setPositiveButton("關閉", null)
+                .setNeutralButton("清除紀錄", (d, w) -> new AlertDialog.Builder(this)
+                        .setTitle("確認清除")
+                        .setMessage("確定要清除所有本地學習進度紀錄嗎？")
+                        .setPositiveButton("確定清除", (d2, w2) -> {
+                            dbHelper.clearStudyLogs();
+                            Toast.makeText(this, "已清除學習紀錄", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show())
+                .show();
+    }
+
+    private void showFocusNudgeDialog() {
+        if (isFinishing()) return;
+        reminderDialogShowing = true;
+        String msg = FOCUS_NUDGES[random.nextInt(FOCUS_NUDGES.length)];
+        new AlertDialog.Builder(this)
+                .setTitle("✨ 專注學習小提醒")
+                .setMessage(msg)
+                .setCancelable(false)
+                .setPositiveButton("收到，繼續專注！", (d, w) -> reminderDialogShowing = false)
+                .show();
+    }
+
+    private void showBreakReminderDialog(int mins) {
+        if (isFinishing()) return;
+        reminderDialogShowing = true;
+        secondsSinceBreak = 0;
+        new AlertDialog.Builder(this)
+                .setTitle("🌿 該起來走走休息囉！")
+                .setMessage("你已經專注學習滿 " + mins + " 分鐘了！\n\n"
+                        + "建議站起來喝口水、看看遠方讓眼睛放鬆，或到戶外走走伸展運動 5 分鐘，充飽電再回來繼續學習！")
+                .setCancelable(false)
+                .setPositiveButton("我休息好了，繼續學習", (d, w) -> reminderDialogShowing = false)
+                .show();
+    }
+
+    private void applyKioskPolicyIfEnabled() {
+        if (!prefs.getBoolean(KEY_KIOSK_ENABLED, false)) return;
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName admin = StudyDeviceAdminReceiver.getComponentName(this);
+            if (dpm != null && dpm.isDeviceOwnerApp(getPackageName())) {
+                dpm.setLockTaskPackages(admin, new String[]{getPackageName()});
+            }
+            if (!isInLockTaskMode()) {
+                startLockTask();
+            }
+        } catch (Exception e) {
+            // 若非 Device Owner，startLockTask 會觸發系統螢幕釘選確認
+        }
+    }
+
+    private boolean isInLockTaskMode() {
+        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return am.getLockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE;
+        }
+        return false;
+    }
+
+    private void saveAdminPin(String pin) {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        String saltHex = toHex(salt);
+        String hash = sha256Hex(saltHex + ":" + pin);
+        prefs.edit().putString(KEY_PIN_SALT, saltHex).putString(KEY_PIN_HASH, hash).apply();
+    }
+
+    private boolean verifyAdminPin(String pin) {
+        String saltHex = prefs.getString(KEY_PIN_SALT, "");
+        String expected = prefs.getString(KEY_PIN_HASH, "");
+        if (saltHex.isEmpty() || expected.isEmpty()) return false;
+        return expected.equals(sha256Hex(saltHex + ":" + pin));
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return toHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    // ==================== 輔助元件與手寫草稿板 ====================
+
+    private Button makeTabBtn(String text, boolean active) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(12);
+        b.setAllCaps(false);
+        b.setBackgroundDrawable(makeRoundBg(active ? "#1D4ED8" : "#E2E8F0", 6));
+        b.setTextColor(active ? Color.WHITE : Color.parseColor("#334155"));
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        return b;
+    }
+
+    private Button makeActionBtn(String text, String colorHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(13);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundDrawable(makeRoundBg(colorHex, 6));
+        b.setPadding(dp(14), 0, dp(14), 0);
+        b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        return b;
+    }
+
+    private GradientDrawable makeRoundBg(String colorHex, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(colorHex));
+        gd.setCornerRadius(dp(radiusDp));
+        return gd;
+    }
+
+    private GradientDrawable makeCardBg(String fillHex, String strokeHex) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(fillHex));
+        gd.setStroke(dp(1), Color.parseColor(strokeHex));
+        gd.setCornerRadius(dp(8));
+        return gd;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 輕量級手寫算式草稿紙（供數學計算推導使用）。
+     */
+    private static class ScratchpadView extends View {
+        private final Paint paint = new Paint();
+        private final Path path = new Path();
+        private Bitmap cacheBitmap;
+        private Canvas cacheCanvas;
+
+        public ScratchpadView(Context context) {
+            super(context);
+            paint.setAntiAlias(true);
+            paint.setColor(Color.parseColor("#1E293B"));
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(4f);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w > 0 && h > 0) {
+                cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                cacheCanvas = new Canvas(cacheBitmap);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (cacheBitmap != null) canvas.drawBitmap(cacheBitmap, 0, 0, null);
+            canvas.drawPath(path, paint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            getParent().requestDisallowInterceptTouchEvent(true);
+            float x = event.getX();
+            float y = event.getY();
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    path.moveTo(x, y);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    path.lineTo(x, y);
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (cacheCanvas != null) cacheCanvas.drawPath(path, paint);
+                    path.reset();
+                    break;
+                default:
+                    return false;
+            }
+            invalidate();
+            return true;
+        }
+
+        public void clear() {
+            path.reset();
+            if (cacheBitmap != null) cacheBitmap.eraseColor(Color.TRANSPARENT);
+            invalidate();
+        }
+    }
+
+    private void initTts() {
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS && tts != null) {
+                int res = tts.setLanguage(Locale.US);
+                ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
+            }
+        });
+    }
+
+    private void speakEnglish(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            Toast.makeText(this, "目前沒有可朗讀的英文內容", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (tts == null || !ttsReady) {
+            if (tts != null) {
+                int res = tts.setLanguage(Locale.US);
+                ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
+            }
+            if (!ttsReady) {
+                Toast.makeText(this, "英文語音引擎尚未就緒，請確認平板已安裝 Google 英文離線語音包", Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        tts.setSpeechRate(ttsSpeechRate);
+        tts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "study_tts_" + System.currentTimeMillis());
+    }
+
+    private void stopSpeaking() {
+        if (tts != null) {
+            tts.stop();
+        }
+    }
+
+    private String extractEnglishForTts(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        if (raw.contains("7000 單字隨堂測驗")) {
+            int s = raw.indexOf('「');
+            int e = raw.indexOf('」');
+            if (s >= 0 && e > s + 1) {
+                return raw.substring(s + 1, e).trim();
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        boolean hasLetter = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                hasLetter = true;
+                sb.append(c);
+            } else if ((c >= '0' && c <= '9') || " ',-.:;?!()/\n".indexOf(c) >= 0) {
+                sb.append(c == '\n' ? ' ' : c);
+            } else {
+                sb.append(' ');
+            }
+        }
+        if (!hasLetter) return "";
+        return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+}

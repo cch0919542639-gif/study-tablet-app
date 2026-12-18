@@ -1,0 +1,8 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0",
+  "dataVersion": "2026.12.18-v15",
+  "curriculumUrl": "https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/<YOUR_REPO>/main/app/src/main/assets/curriculum_seed.json",
+  "apkUrl": "https://github.com/<YOUR_GITHUB_USER>/<YOUR_REPO>/releases/latest/download/study_tablet_app.apk",
+  "releaseNotes": "v1.0 (DB v15)：\n1. 高中三年 10 科與高一～高三分類\n2. 內建 262 篇教材/大考中心試題、1,638 題測驗、31 題數學分步解題、5,486 英文單字\n3. 支援 GitHub Raw JSON 一鍵遠端同步題庫"
+}
