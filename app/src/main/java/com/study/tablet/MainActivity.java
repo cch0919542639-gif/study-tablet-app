@@ -3,10 +3,14 @@ package com.study.tablet;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -38,6 +42,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -58,10 +67,15 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "study_tablet_prefs";
     private static final String KEY_ENDPOINT_URL = "cloud_endpoint_url";
     private static final String KEY_CURRICULUM_URL = "curriculum_sync_url";
+    private static final String KEY_VERSION_URL = "app_version_url";
     private static final String KEY_KIOSK_ENABLED = "kiosk_enabled";
     private static final String KEY_PIN_HASH = "admin_pin_hash";
     private static final String KEY_PIN_SALT = "admin_pin_salt";
     private static final String KEY_BREAK_MINS = "break_reminder_mins";
+    private static final String DEFAULT_CURRICULUM_URL =
+            "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json";
+    private static final String DEFAULT_VERSION_URL =
+            "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/version.json";
 
     private static final String[] FOCUS_NUDGES = {
             "💡 專注小提醒：遇到不懂的英文單字，可直接在右側「翻譯」查詢離線字典喔！",
@@ -1223,6 +1237,9 @@ public class MainActivity extends Activity {
         if (syncUrl.isEmpty()) {
             syncUrl = prefs.getString(KEY_ENDPOINT_URL, "").trim();
         }
+        if (syncUrl.isEmpty()) {
+            syncUrl = DEFAULT_CURRICULUM_URL;
+        }
         if (!StudyCloudClient.isValidHttpsEndpoint(syncUrl)) {
             Toast.makeText(this, "尚未設定 HTTPS 遠端教材網址（GitHub JSON 或 Apps Script），請先由管理員設定", Toast.LENGTH_LONG).show();
             return;
@@ -1240,6 +1257,106 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "⚠️ " + res.message, Toast.LENGTH_LONG).show();
                 }
             });
+        });
+    }
+
+    private int getLocalVersionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionCode;
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    private String getLocalVersionLabel() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return "v" + pi.versionName + " (build " + pi.versionCode + ")";
+        } catch (Exception e) {
+            return "v1.0";
+        }
+    }
+
+    private void checkAndPromptAppUpdate(String inputUrl) {
+        final String versionUrl = (inputUrl == null || inputUrl.isEmpty()) ? DEFAULT_VERSION_URL : inputUrl;
+        if (!StudyCloudClient.isValidHttpsEndpoint(versionUrl)) {
+            Toast.makeText(this, "❌ 版本檢查網址僅允許 https:// 開頭", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "正在檢查 GitHub 最新版本...", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            StudyCloudClient.Result res = StudyCloudClient.fetchVersionInfo(versionUrl);
+            runOnUiThread(() -> {
+                if (!res.ok || res.json == null) {
+                    Toast.makeText(this, "⚠️ " + res.message, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                JSONObject info = res.json;
+                int remoteCode = info.optInt("versionCode", 0);
+                String remoteName = info.optString("versionName", "?");
+                String apkUrl = info.optString("apkUrl", "").trim();
+                String notes = info.optString("releaseNotes", "無更新說明");
+                int localCode = getLocalVersionCode();
+
+                if (!StudyCloudClient.isValidHttpsEndpoint(apkUrl)) {
+                    Toast.makeText(this, "⚠️ version.json 內未設定有效的 HTTPS apkUrl", Toast.LENGTH_LONG).show();
+                    return;
+                }
+
+                boolean hasNew = remoteCode > localCode;
+                String msg = (hasNew
+                        ? "發現新版本：v" + remoteName + " (build " + remoteCode + ")\n目前版本：" + getLocalVersionLabel()
+                        : "✅ 目前已是最新版本（" + getLocalVersionLabel() + "）")
+                        + "\n\n【更新內容】\n" + notes;
+
+                AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                        .setTitle(hasNew ? "📲 發現 App 新版本" : "📲 版本檢查結果")
+                        .setMessage(msg)
+                        .setNegativeButton("取消", null);
+                builder.setPositiveButton(hasNew ? "立即下載並靜默升級" : "強制重新安裝",
+                        (d, w) -> downloadAndSilentInstallApk(apkUrl));
+                builder.show();
+            });
+        });
+    }
+
+    private void downloadAndSilentInstallApk(String apkUrl) {
+        Toast.makeText(this, "⏳ 正在背景下載新版 APK，請勿關閉平板...", Toast.LENGTH_LONG).show();
+        executor.execute(() -> {
+            File apkFile = new File(getCacheDir(), "update.apk");
+            StudyCloudClient.Result dl = StudyCloudClient.downloadFile(apkUrl, apkFile);
+            if (!dl.ok) {
+                runOnUiThread(() -> Toast.makeText(this, "❌ " + dl.message, Toast.LENGTH_LONG).show());
+                return;
+            }
+            try {
+                PackageInstaller pi = getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                int sessionId = pi.createSession(params);
+                try (PackageInstaller.Session session = pi.openSession(sessionId)) {
+                    try (FileInputStream in = new FileInputStream(apkFile);
+                         OutputStream out = session.openWrite("study_update", 0, apkFile.length())) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                        }
+                        session.fsync(out);
+                    }
+                    Intent intent = new Intent(this, MainActivity.class);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        flags |= PendingIntent.FLAG_IMMUTABLE;
+                    }
+                    PendingIntent piSender = PendingIntent.getActivity(this, 901, intent, flags);
+                    runOnUiThread(() -> Toast.makeText(this, "✅ 下載完成，正在靜默安裝更新並重啟...", Toast.LENGTH_LONG).show());
+                    session.commit(piSender.getIntentSender());
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "❌ 安裝失敗：" + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
         });
     }
 
@@ -1291,10 +1408,24 @@ public class MainActivity extends Activity {
         layout.addView(tvSyncLabel);
 
         final EditText etCurriculumUrl = new EditText(this);
-        etCurriculumUrl.setText(prefs.getString(KEY_CURRICULUM_URL, ""));
-        etCurriculumUrl.setHint("https://raw.githubusercontent.com/<帳號>/<Repo>/main/app/src/main/assets/curriculum_seed.json");
+        String savedSyncUrl = prefs.getString(KEY_CURRICULUM_URL, "").trim();
+        etCurriculumUrl.setText(savedSyncUrl.isEmpty() ? DEFAULT_CURRICULUM_URL : savedSyncUrl);
+        etCurriculumUrl.setHint(DEFAULT_CURRICULUM_URL);
         etCurriculumUrl.setTextSize(12);
         layout.addView(etCurriculumUrl);
+
+        TextView tvVerLabel = new TextView(this);
+        tvVerLabel.setText("App 版本檢查網址（GitHub version.json）：");
+        tvVerLabel.setTextSize(13);
+        tvVerLabel.setPadding(0, dp(6), 0, 0);
+        layout.addView(tvVerLabel);
+
+        final EditText etVersionUrl = new EditText(this);
+        String savedVerUrl = prefs.getString(KEY_VERSION_URL, "").trim();
+        etVersionUrl.setText(savedVerUrl.isEmpty() ? DEFAULT_VERSION_URL : savedVerUrl);
+        etVersionUrl.setHint(DEFAULT_VERSION_URL);
+        etVersionUrl.setTextSize(12);
+        layout.addView(etVersionUrl);
 
         TextView tvUrlLabel = new TextView(this);
         tvUrlLabel.setText("AI 課業助教代理端點（Apps Script，選填）：");
@@ -1311,10 +1442,17 @@ public class MainActivity extends Activity {
         boolean kioskOn = prefs.getBoolean(KEY_KIOSK_ENABLED, false);
         int breakMins = prefs.getInt(KEY_BREAK_MINS, 30);
 
+        Button btnUpdateApk = makeActionBtn("📲 檢查並一鍵更新 App（目前 " + getLocalVersionLabel() + "）", "#2563EB");
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        uLp.setMargins(0, dp(10), 0, dp(6));
+        btnUpdateApk.setOnClickListener(v -> checkAndPromptAppUpdate(etVersionUrl.getText().toString().trim()));
+        layout.addView(btnUpdateApk, uLp);
+
         Button btnProgress = makeActionBtn("📊 查看學生學習進度報告（免連網）", "#0F766E");
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        pLp.setMargins(0, dp(10), 0, dp(6));
+        pLp.setMargins(0, 0, 0, dp(6));
         btnProgress.setOnClickListener(v -> showProgressReportDialog());
         layout.addView(btnProgress, pLp);
 
@@ -1330,14 +1468,22 @@ public class MainActivity extends Activity {
         });
         layout.addView(btnBreakSetting, bLp);
 
+        ScrollView adminScroll = new ScrollView(this);
+        adminScroll.addView(layout);
+
         new AlertDialog.Builder(this)
                 .setTitle("⚙️ 家長 / 管理員設定")
-                .setView(layout)
+                .setView(adminScroll)
                 .setPositiveButton("儲存設定", (d, w) -> {
                     String syncUrl = etCurriculumUrl.getText().toString().trim();
+                    String verUrl = etVersionUrl.getText().toString().trim();
                     String url = etUrl.getText().toString().trim();
                     if (!syncUrl.isEmpty() && !StudyCloudClient.isValidHttpsEndpoint(syncUrl)) {
                         Toast.makeText(this, "❌ 教材網址僅允許 https:// 開頭", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (!verUrl.isEmpty() && !StudyCloudClient.isValidHttpsEndpoint(verUrl)) {
+                        Toast.makeText(this, "❌ 版本檢查網址僅允許 https:// 開頭", Toast.LENGTH_LONG).show();
                         return;
                     }
                     if (!url.isEmpty() && !StudyCloudClient.isValidHttpsEndpoint(url)) {
@@ -1346,6 +1492,7 @@ public class MainActivity extends Activity {
                     }
                     prefs.edit()
                             .putString(KEY_CURRICULUM_URL, syncUrl)
+                            .putString(KEY_VERSION_URL, verUrl)
                             .putString(KEY_ENDPOINT_URL, url)
                             .apply();
                     Toast.makeText(this, "✅ 設定已儲存", Toast.LENGTH_SHORT).show();

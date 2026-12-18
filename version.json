@@ -1,8 +1,8 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
-  "dataVersion": "2026.12.18-v15",
-  "curriculumUrl": "https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/<YOUR_REPO>/main/app/src/main/assets/curriculum_seed.json",
-  "apkUrl": "https://github.com/<YOUR_GITHUB_USER>/<YOUR_REPO>/releases/latest/download/study_tablet_app.apk",
-  "releaseNotes": "v1.0 (DB v15)：\n1. 高中三年 10 科與高一～高三分類\n2. 內建 262 篇教材/大考中心試題、1,638 題測驗、31 題數學分步解題、5,486 英文單字\n3. 支援 GitHub Raw JSON 一鍵遠端同步題庫"
+  "versionCode": 2,
+  "versionName": "2.0",
+  "dataVersion": "2026.12.18-v20",
+  "curriculumUrl": "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json",
+  "apkUrl": "https://github.com/cch0919542639-gif/study-tablet-app/releases/latest/download/study_tablet_app.apk",
+  "releaseNotes": "v2.0 (DB v20)：\n1. 離線教材擴充至 322 篇、隨堂測驗 2,238 題、數學分步解題 61 題、7000 單字 5,494 字（含全數音標/例句/CEEC 分級）\n2. 新增 Android 原生離線英文 TTS 發音（單字/例句/題目/課文，支援 1.0x / 0.75x 語速）\n3. 外部學習視窗（均一/酷課雲/三民雲端）改採桌面版瀏覽、自動隱藏下載 App 橫幅並支援沉浸式全螢幕與拖拉平衡框\n4. 新增 GitHub APK 遠端一鍵靜默升級"
 }
