@@ -104,6 +104,8 @@ public class MainActivity extends Activity {
     private int selectedQuizIdx = 0;
     private boolean vocabQuizMode = false;
     private String lastLoggedLessonTitle = "";
+    private String lastRewardedQuizQ = "";
+    private String lastRewardedMathQ = "";
 
     private final Handler studyHandler = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
@@ -129,6 +131,7 @@ public class MainActivity extends Activity {
                         sessionSecondsSinceFlush,
                         -1);
                 sessionSecondsSinceFlush = 0;
+                grantXp(2, false, null);
             }
 
             int breakMins = prefs.getInt(KEY_BREAK_MINS, 30);
@@ -145,6 +148,7 @@ public class MainActivity extends Activity {
 
     // UI 元件參照
     private TextView tvKioskBadge;
+    private Button btnHonorBadge;
     private final Button[] subjectBtns = new Button[SUBJECTS.length];
     private LinearLayout topBar;
     private LinearLayout bodyLayout;
@@ -281,6 +285,13 @@ public class MainActivity extends Activity {
         Button btnSync = makeTopActionBtn("🔄 同步教材", "#0EA5E9");
         btnSync.setOnClickListener(v -> triggerCloudSync());
         topBar.addView(btnSync);
+
+        btnHonorBadge = makeTopActionBtn("🏆 LV.1", "#D97706");
+        LinearLayout.LayoutParams hLp = (LinearLayout.LayoutParams) btnHonorBadge.getLayoutParams();
+        hLp.setMargins(dp(6), 0, 0, 0);
+        btnHonorBadge.setOnClickListener(v -> showGamifyHubDialog());
+        topBar.addView(btnHonorBadge);
+        updateHonorBadge();
 
         Button btnAdmin = makeTopActionBtn("⚙️ 管理員", "#475569");
         LinearLayout.LayoutParams adminLp = (LinearLayout.LayoutParams) btnAdmin.getLayoutParams();
@@ -487,6 +498,7 @@ public class MainActivity extends Activity {
         if (!current.title.equals(lastLoggedLessonTitle)) {
             lastLoggedLessonTitle = current.title;
             dbHelper.recordStudyActivity(currentSubject, "閱讀教材", current.title, 0, -1);
+            grantXp(15, true, "閱讀單元");
         }
 
         ScrollView scroll = new ScrollView(this);
@@ -634,6 +646,10 @@ public class MainActivity extends Activity {
             optBtn.setOnClickListener(v -> {
                 boolean isRight = choice.equalsIgnoreCase(activeQ.correctOpt);
                 dbHelper.recordStudyActivity(currentSubject, "隨堂測驗", activeQ.question, 0, isRight ? 1 : 0);
+                if (!activeQ.question.equals(lastRewardedQuizQ)) {
+                    lastRewardedQuizQ = activeQ.question;
+                    grantXp(isRight ? 10 : 2, true, isRight ? "測驗答對" : "練習參與");
+                }
                 tvFeedback.setVisibility(View.VISIBLE);
                 tvFeedback.setBackgroundDrawable(makeRoundBg(isRight ? "#DCFCE7" : "#FEE2E2", 8));
                 tvFeedback.setTextColor(Color.parseColor(isRight ? "#166534" : "#991B1B"));
@@ -940,7 +956,14 @@ public class MainActivity extends Activity {
             ((LinearLayout.LayoutParams) bH2.getLayoutParams()).setMargins(dp(6), 0, dp(6), 0);
             bH1.setOnClickListener(v -> { mathHintStep = 1; refreshRightPanel(); });
             bH2.setOnClickListener(v -> { mathHintStep = 2; refreshRightPanel(); });
-            bSol.setOnClickListener(v -> { mathHintStep = 3; refreshRightPanel(); });
+            bSol.setOnClickListener(v -> {
+                mathHintStep = 3;
+                if (!mp.question.equals(lastRewardedMathQ)) {
+                    lastRewardedMathQ = mp.question;
+                    grantXp(20, true, "數學解題");
+                }
+                refreshRightPanel();
+            });
             stepBtns.addView(bH1);
             stepBtns.addView(bH2);
             stepBtns.addView(bSol);
@@ -1360,6 +1383,276 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void updateHonorBadge() {
+        if (btnHonorBadge == null || dbHelper == null) return;
+        StudyDatabaseHelper.GamifyStatus st = dbHelper.getGamifyStatus();
+        btnHonorBadge.setText("🏆 LV." + st.level + "｜" + st.spendableXp + "分｜🔥" + st.streakDays);
+    }
+
+    private void grantXp(int amount, boolean countsTowardDaily, String label) {
+        if (dbHelper == null) return;
+        StudyDatabaseHelper.AwardResult res = dbHelper.awardXp(amount, countsTowardDaily);
+        updateHonorBadge();
+        if (res.dailyBonusTriggered) {
+            Toast.makeText(this, "🔥 今日微任務達標！額外獲得 +30 XP 與 1 張凍結卡！", Toast.LENGTH_LONG).show();
+        } else if (label != null && !res.leveledUp) {
+            Toast.makeText(this, "✨ " + label + " +" + res.gainedXp + " XP", Toast.LENGTH_SHORT).show();
+        }
+        if (res.leveledUp && !isFinishing()) {
+            String cardText = res.drawnCard != null
+                    ? "\n\n🎴 獲得學科典藏卡：[" + res.drawnCard.rarity + "] " + res.drawnCard.title
+                    + "\n（" + res.drawnCard.subject + "）" + res.drawnCard.flavorText
+                    : "";
+            new AlertDialog.Builder(this)
+                    .setTitle("🎉 升級恭喜！達成 LV." + res.newLevel)
+                    .setMessage("你已累積足夠經驗值，繼續保持學習節奏！" + cardText)
+                    .setPositiveButton("太棒了", null)
+                    .show();
+        }
+    }
+
+    private void showGamifyHubDialog() {
+        StudyDatabaseHelper.GamifyStatus st = dbHelper.getGamifyStatus();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        TextView tvSummary = new TextView(this);
+        tvSummary.setText("🎖️ 目前段位：LV." + st.level + " " + st.rankTitle
+                + "\n⭐ 總經驗值：" + st.xp + " XP（升級進度 " + st.xpInLevel + " / " + st.xpForNextLevel + "）"
+                + "\n💰 可用兌換積分：" + st.spendableXp + " 分"
+                + "\n🔥 連續學習：" + st.streakDays + " 天（🧊 凍結卡：" + st.freezeCards + " 張）"
+                + "\n📋 今日微任務：" + Math.min(5, st.dailyTasksDone) + " / 5（滿 5 次送 +30 XP 與凍結卡）"
+                + "\n🎴 已收集典藏卡：" + st.cardsCount + " / 20 張");
+        tvSummary.setTextSize(13);
+        tvSummary.setLineSpacing(dp(3), 1.15f);
+        tvSummary.setTextColor(Color.parseColor("#1E293B"));
+        tvSummary.setBackgroundDrawable(makeRoundBg("#FEF3C7", 8));
+        tvSummary.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.addView(tvSummary);
+
+        LinearLayout cardBtnRow = new LinearLayout(this);
+        cardBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        cardBtnRow.setPadding(0, dp(10), 0, dp(10));
+        Button btnDraw = makeActionBtn("🎴 抽學科卡 (-80分)", "#D97706");
+        Button btnAlbum = makeActionBtn("📚 我的卡冊 (" + st.cardsCount + "/20)", "#0369A1");
+        ((LinearLayout.LayoutParams) btnAlbum.getLayoutParams()).setMargins(dp(8), 0, 0, 0);
+        cardBtnRow.addView(btnDraw);
+        cardBtnRow.addView(btnAlbum);
+        box.addView(cardBtnRow);
+
+        TextView tvShopHeader = new TextView(this);
+        tvShopHeader.setText("🎁 獎勵兌換商店（需家長核銷）");
+        tvShopHeader.setTextSize(14);
+        tvShopHeader.setTypeface(null, Typeface.BOLD);
+        tvShopHeader.setTextColor(Color.parseColor("#0F766E"));
+        tvShopHeader.setPadding(0, dp(4), 0, dp(6));
+        box.addView(tvShopHeader);
+
+        List<StudyDatabaseHelper.RewardItem> rewards = dbHelper.getRewardItems();
+        for (final StudyDatabaseHelper.RewardItem r : rewards) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundDrawable(makeRoundBg("#F8FAFC", 6));
+            row.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.setMargins(0, 0, 0, dp(6));
+
+            TextView tvR = new TextView(this);
+            tvR.setText(r.title + "\n需 " + r.costXp + " 分（已換 " + r.redeemedCount + " 次）");
+            tvR.setTextSize(12);
+            tvR.setTextColor(Color.parseColor("#1E293B"));
+            row.addView(tvR, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button btnRedeem = makeActionBtn("兌換", st.spendableXp >= r.costXp ? "#16A34A" : "#94A3B8");
+            btnRedeem.setTextSize(12);
+            btnRedeem.setOnClickListener(v -> {
+                if (dbHelper.redeemReward(r.id)) {
+                    updateHonorBadge();
+                    Toast.makeText(this, "✅ 已申請兌換「" + r.title + "」，請找家長核銷！", Toast.LENGTH_LONG).show();
+                    showGamifyHubDialog();
+                } else {
+                    Toast.makeText(this, "積分不足（需 " + r.costXp + " 分）", Toast.LENGTH_SHORT).show();
+                }
+            });
+            row.addView(btnRedeem);
+            box.addView(row, rLp);
+        }
+
+        List<StudyDatabaseHelper.VoucherItem> vouchers = dbHelper.getVouchers();
+        if (!vouchers.isEmpty()) {
+            TextView tvVHeader = new TextView(this);
+            tvVHeader.setText("🎫 兌換券紀錄");
+            tvVHeader.setTextSize(14);
+            tvVHeader.setTypeface(null, Typeface.BOLD);
+            tvVHeader.setTextColor(Color.parseColor("#334155"));
+            tvVHeader.setPadding(0, dp(8), 0, dp(6));
+            box.addView(tvVHeader);
+
+            for (final StudyDatabaseHelper.VoucherItem vItem : vouchers) {
+                LinearLayout vRow = new LinearLayout(this);
+                vRow.setOrientation(LinearLayout.HORIZONTAL);
+                vRow.setGravity(Gravity.CENTER_VERTICAL);
+                vRow.setBackgroundDrawable(makeRoundBg("pending".equals(vItem.status) ? "#FEF2F2" : "#F0FDF4", 6));
+                vRow.setPadding(dp(10), dp(6), dp(10), dp(6));
+                LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                vLp.setMargins(0, 0, 0, dp(4));
+
+                TextView tvV = new TextView(this);
+                tvV.setText(("pending".equals(vItem.status) ? "⏳ 待核銷：" : "✅ 已核銷：") + vItem.rewardTitle);
+                tvV.setTextSize(12);
+                tvV.setTextColor(Color.parseColor("#1E293B"));
+                vRow.addView(tvV, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                if ("pending".equals(vItem.status)) {
+                    Button btnVerify = makeActionBtn("🔑 家長核銷", "#DC2626");
+                    btnVerify.setTextSize(11);
+                    btnVerify.setOnClickListener(btn -> verifyVoucherWithPin(vItem.id));
+                    vRow.addView(btnVerify);
+                }
+                box.addView(vRow, vLp);
+            }
+        }
+
+        scroll.addView(box);
+        final AlertDialog hubDialog = new AlertDialog.Builder(this)
+                .setTitle("🏆 學習榮耀殿堂與獎勵商店")
+                .setView(scroll)
+                .setNegativeButton("關閉", null)
+                .create();
+
+        btnDraw.setOnClickListener(v -> {
+            StudyDatabaseHelper.CardItem card = dbHelper.drawCardWithPoints(80);
+            if (card == null) {
+                Toast.makeText(this, "可用積分不足 80 分！多讀課文或練習題目即可累積。", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            updateHonorBadge();
+            hubDialog.dismiss();
+            new AlertDialog.Builder(this)
+                    .setTitle("🎴 抽中典藏卡！[" + card.rarity + "]")
+                    .setMessage("【" + card.subject + "】" + card.title + "\n\n" + card.flavorText)
+                    .setPositiveButton("收進卡冊", (d, w) -> showGamifyHubDialog())
+                    .show();
+        });
+
+        btnAlbum.setOnClickListener(v -> showCardAlbumDialog());
+        hubDialog.show();
+    }
+
+    private void showCardAlbumDialog() {
+        List<StudyDatabaseHelper.CardItem> cards = dbHelper.getAllCardsWithOwnership();
+        StringBuilder sb = new StringBuilder();
+        for (StudyDatabaseHelper.CardItem c : cards) {
+            sb.append(c.owned ? "✅ [" : "🔒 [").append(c.rarity).append("] ")
+                    .append(c.subject).append("・").append(c.title).append("\n")
+                    .append(c.owned ? "   " + c.flavorText : "   （升級或抽卡即可解鎖）")
+                    .append("\n\n");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("📚 高中全科典藏卡冊")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("返回", null)
+                .show();
+    }
+
+    private void verifyVoucherWithPin(long voucherId) {
+        if (!prefs.contains(KEY_PIN_HASH) || !prefs.contains(KEY_PIN_SALT)) {
+            dbHelper.verifyVoucher(voucherId);
+            Toast.makeText(this, "✅ 已核銷獎勵（建議先於管理員設定 PIN 碼）", Toast.LENGTH_SHORT).show();
+            showGamifyHubDialog();
+            return;
+        }
+        final EditText etPin = new EditText(this);
+        etPin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        etPin.setHint("請家長輸入管理員 PIN 碼核銷");
+        new AlertDialog.Builder(this)
+                .setTitle("🔑 家長核銷獎勵")
+                .setView(etPin)
+                .setPositiveButton("確認核銷", (d, w) -> {
+                    if (verifyAdminPin(etPin.getText().toString().trim())) {
+                        dbHelper.verifyVoucher(voucherId);
+                        Toast.makeText(this, "✅ 獎勵已核銷完成！", Toast.LENGTH_SHORT).show();
+                        showGamifyHubDialog();
+                    } else {
+                        Toast.makeText(this, "❌ PIN 碼錯誤", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void openManageRewardsDialog() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        final EditText etTitle = new EditText(this);
+        etTitle.setHint("新增獎勵名稱（例：週末玩 Switch 30分鐘）");
+        box.addView(etTitle);
+
+        final EditText etCost = new EditText(this);
+        etCost.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etCost.setHint("所需積分（例：300）");
+        box.addView(etCost);
+
+        Button btnAdd = makeActionBtn("➕ 新增獎勵項目", "#16A34A");
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        aLp.setMargins(0, dp(6), 0, dp(10));
+        box.addView(btnAdd, aLp);
+
+        List<StudyDatabaseHelper.RewardItem> items = dbHelper.getRewardItems();
+        for (final StudyDatabaseHelper.RewardItem item : items) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+            TextView tv = new TextView(this);
+            tv.setText(item.title + "（" + item.costXp + " 分）");
+            tv.setTextSize(13);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button btnDel = makeActionBtn("刪除", "#DC2626");
+            btnDel.setTextSize(11);
+            btnDel.setOnClickListener(v -> {
+                dbHelper.deleteRewardItem(item.id);
+                openManageRewardsDialog();
+            });
+            row.addView(btnDel);
+            box.addView(row);
+        }
+        scroll.addView(box);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("🎁 管理獎勵商店項目")
+                .setView(scroll)
+                .setNegativeButton("關閉", null)
+                .create();
+
+        btnAdd.setOnClickListener(v -> {
+            String t = etTitle.getText().toString().trim();
+            String cStr = etCost.getText().toString().trim();
+            if (t.isEmpty() || !cStr.matches("\\d+")) {
+                Toast.makeText(this, "請輸入有效的獎勵名稱與正整數積分", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int cost = Integer.parseInt(cStr);
+            if (cost <= 0) {
+                Toast.makeText(this, "積分須大於 0", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dbHelper.addRewardItem(t, cost);
+            dlg.dismiss();
+            openManageRewardsDialog();
+        });
+        dlg.show();
+    }
+
     private void openAdminPinGate() {
         boolean hasPin = prefs.contains(KEY_PIN_HASH) && prefs.contains(KEY_PIN_SALT);
         final EditText etPin = new EditText(this);
@@ -1455,6 +1748,13 @@ public class MainActivity extends Activity {
         pLp.setMargins(0, 0, 0, dp(6));
         btnProgress.setOnClickListener(v -> showProgressReportDialog());
         layout.addView(btnProgress, pLp);
+
+        Button btnManageRewards = makeActionBtn("🎁 管理獎勵商店項目（自訂積分禮物）", "#7C3AED");
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        rLp.setMargins(0, 0, 0, dp(6));
+        btnManageRewards.setOnClickListener(v -> openManageRewardsDialog());
+        layout.addView(btnManageRewards, rLp);
 
         Button btnBreakSetting = makeTabBtn("🌿 休息提醒間隔：目前 " + (breakMins == 0 ? "關閉" : breakMins + " 分鐘") + "（點擊切換）", false);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(

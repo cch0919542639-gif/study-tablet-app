@@ -23,7 +23,7 @@ import java.util.List;
 public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "study_tablet.db";
-    private static final int DB_VERSION = 20;
+    private static final int DB_VERSION = 21;
     private final Context appContext;
 
     public static class Lesson {
@@ -127,6 +127,7 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
         seedInitialData(db);
         seedFromAssets(db);
+        createGamifyTablesAndSeed(db);
     }
 
     @Override
@@ -158,6 +159,9 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 20) {
             seedFromAssets(db);
+        }
+        if (oldVersion < 21) {
+            createGamifyTablesAndSeed(db);
         }
     }
 
@@ -818,5 +822,412 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return count;
+    }
+
+    // ==================== 遊戲化獎勵、卡冊與兌換商店 ====================
+
+    public static class GamifyStatus {
+        public int xp;
+        public int spendableXp;
+        public int level;
+        public String rankTitle;
+        public int xpInLevel;
+        public int xpForNextLevel;
+        public int streakDays;
+        public int freezeCards;
+        public int dailyTasksDone;
+        public int cardsCount;
+    }
+
+    public static class AwardResult {
+        public int gainedXp;
+        public boolean leveledUp;
+        public int newLevel;
+        public boolean dailyBonusTriggered;
+        public CardItem drawnCard;
+    }
+
+    public static class CardItem {
+        public String cardId;
+        public String title;
+        public String subject;
+        public String rarity;
+        public String flavorText;
+        public boolean owned;
+    }
+
+    public static class RewardItem {
+        public long id;
+        public String title;
+        public int costXp;
+        public int redeemedCount;
+    }
+
+    public static class VoucherItem {
+        public long id;
+        public String rewardTitle;
+        public int costXp;
+        public String status;
+        public long createdAt;
+    }
+
+    private static final String[][] CARD_POOL = {
+            {"C01", "先天下之憂而憂", "國文", "R", "范仲淹〈岳陽樓記〉：士人以天下為己任的胸懷。"},
+            {"C02", "賦比興三法", "國文", "N", "《詩經》三大表現手法：直陳其事、比喻、起興。"},
+            {"C03", "知人論世", "國文", "SR", "結合作者生平與時代背景讀古文，方能見微知著。"},
+            {"C04", "7000 單字破曉", "英文", "N", "每日記憶 10 個高頻單字搭配例句，語感自然成形。"},
+            {"C05", "假設語氣與倒裝", "英文", "R", "Never have I seen... 否定副詞置首助動詞提前。"},
+            {"C06", "學測閱讀神盾", "英文", "SSR", "掌握轉折詞與段落主旨，長篇閱讀也能迎刃而解。"},
+            {"C07", "三角函數正餘弦", "數學", "N", "sin²θ + cos²θ = 1，所有恆等式的起點。"},
+            {"C08", "貝氏定理之眼", "數學", "SR", "依新證據更新條件機率，看穿假陽性陷阱。"},
+            {"C09", "微積分基本定理", "數學", "SSR", "微分求瞬時變化率，積分累積面積，兩者互為逆運算。"},
+            {"C10", "牛頓三大運動定律", "物理", "N", "慣性、F=ma、作用力與反作用力，力學基石。"},
+            {"C11", "都卜勒效應波紋", "物理", "R", "波源接近時波前壓縮、頻率升高，遠離則降低。"},
+            {"C12", "量子能階躍遷", "物理", "SSR", "電子在不同能階間躍遷，ΔE = hf 決定光譜線。"},
+            {"C13", "化學計量莫耳橋", "化學", "N", "質量 ÷ 莫耳質量 = 莫耳數，連結微觀與巨觀。"},
+            {"C14", "勒沙特列原理", "化學", "SR", "平衡系統受擾動時，會向抵消改變的方向移動。"},
+            {"C15", "細胞能量工廠", "生物", "N", "粒線體電子傳遞鏈產生有氧呼吸最多的 ATP。"},
+            {"C16", "PCR 三步驟循環", "生物", "SR", "變性、黏合、延伸，讓 DNA 片段呈指數倍放大。"},
+            {"C17", "板塊構造與縫合帶", "地科", "R", "台灣花東縱谷是歐亞板塊與菲律賓海板塊的碰撞縫合帶。"},
+            {"C18", "大航海全球交換", "歷史", "R", "15 世紀末新航路串連全球貿易，改變作物與世界格局。"},
+            {"C19", "比較利益法則", "公民", "SR", "各國專注生產機會成本較低之產品，貿易可創造雙贏。"},
+            {"C20", "全科制霸徽章", "綜合", "SSR", "文理兼修、持之以恆，成就屬於自己的高中知識殿堂！"}
+    };
+
+    private void createGamifyTablesAndSeed(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS gamify_state ("
+                + "id INTEGER PRIMARY KEY CHECK(id=1),"
+                + "xp INTEGER NOT NULL DEFAULT 0,"
+                + "spendable_xp INTEGER NOT NULL DEFAULT 0,"
+                + "streak_days INTEGER NOT NULL DEFAULT 0,"
+                + "freeze_cards INTEGER NOT NULL DEFAULT 1,"
+                + "last_active_date TEXT NOT NULL DEFAULT '',"
+                + "daily_tasks_done INTEGER NOT NULL DEFAULT 0,"
+                + "daily_date TEXT NOT NULL DEFAULT '')");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS collected_cards ("
+                + "card_id TEXT PRIMARY KEY,"
+                + "title TEXT NOT NULL,"
+                + "subject TEXT NOT NULL,"
+                + "rarity TEXT NOT NULL,"
+                + "flavor_text TEXT NOT NULL,"
+                + "obtained_at INTEGER NOT NULL)");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS reward_items ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "title TEXT NOT NULL UNIQUE,"
+                + "cost_xp INTEGER NOT NULL,"
+                + "redeemed_count INTEGER NOT NULL DEFAULT 0)");
+
+        db.execSQL("CREATE TABLE IF NOT EXISTS reward_vouchers ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "reward_title TEXT NOT NULL,"
+                + "cost_xp INTEGER NOT NULL,"
+                + "status TEXT NOT NULL DEFAULT 'pending',"
+                + "created_at INTEGER NOT NULL)");
+
+        db.execSQL("INSERT OR IGNORE INTO gamify_state (id, xp, spendable_xp, streak_days, freeze_cards) VALUES (1, 0, 0, 0, 1)");
+
+        try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM reward_items", null)) {
+            if (c.moveToFirst() && c.getInt(0) == 0) {
+                String[][] defaults = {
+                        {"🥤 飲料 / 珍珠奶茶一杯", "150"},
+                        {"🎮 自由休息時間 30 分鐘", "250"},
+                        {"🎬 看一場電影或動畫", "500"},
+                        {"🎁 自選學習小物或課外書", "800"}
+                };
+                for (String[] r : defaults) {
+                    ContentValues cv = new ContentValues();
+                    cv.put("title", r[0]);
+                    cv.put("cost_xp", Integer.parseInt(r[1]));
+                    db.insertWithOnConflict("reward_items", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+                }
+            }
+        }
+    }
+
+    private String todayStr() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.TAIWAN)
+                .format(new java.util.Date());
+    }
+
+    private String yesterdayStr() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.add(java.util.Calendar.DATE, -1);
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.TAIWAN)
+                .format(cal.getTime());
+    }
+
+    private String twoDaysAgoStr() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.add(java.util.Calendar.DATE, -2);
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.TAIWAN)
+                .format(cal.getTime());
+    }
+
+    private static String rankForLevel(int level) {
+        if (level >= 15) return "大考戰神";
+        if (level >= 10) return "學科宗師";
+        if (level >= 6) return "高階達人";
+        if (level >= 3) return "知識探索者";
+        return "見習學子";
+    }
+
+    public GamifyStatus getGamifyStatus() {
+        SQLiteDatabase db = getReadableDatabase();
+        GamifyStatus st = new GamifyStatus();
+        String today = todayStr();
+        try (Cursor c = db.rawQuery(
+                "SELECT xp, spendable_xp, streak_days, freeze_cards, daily_tasks_done, daily_date FROM gamify_state WHERE id=1",
+                null)) {
+            if (c.moveToFirst()) {
+                st.xp = c.getInt(0);
+                st.spendableXp = c.getInt(1);
+                st.streakDays = c.getInt(2);
+                st.freezeCards = c.getInt(3);
+                st.dailyTasksDone = today.equals(c.getString(5)) ? c.getInt(4) : 0;
+            }
+        }
+        st.level = 1 + (st.xp / 100);
+        st.rankTitle = rankForLevel(st.level);
+        st.xpInLevel = st.xp % 100;
+        st.xpForNextLevel = 100;
+        try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM collected_cards", null)) {
+            if (c.moveToFirst()) st.cardsCount = c.getInt(0);
+        }
+        return st;
+    }
+
+    public AwardResult awardXp(int amount, boolean countsTowardDaily) {
+        AwardResult out = new AwardResult();
+        if (amount <= 0) return out;
+        SQLiteDatabase db = getWritableDatabase();
+        String today = todayStr();
+        String yesterday = yesterdayStr();
+        String twoDaysAgo = twoDaysAgoStr();
+
+        int oldXp = 0, spendable = 0, streak = 0, freeze = 1, dailyDone = 0;
+        String lastDate = "", dailyDate = "";
+        try (Cursor c = db.rawQuery(
+                "SELECT xp, spendable_xp, streak_days, freeze_cards, last_active_date, daily_tasks_done, daily_date FROM gamify_state WHERE id=1",
+                null)) {
+            if (c.moveToFirst()) {
+                oldXp = c.getInt(0);
+                spendable = c.getInt(1);
+                streak = c.getInt(2);
+                freeze = c.getInt(3);
+                lastDate = c.getString(4);
+                dailyDone = c.getInt(5);
+                dailyDate = c.getString(6);
+            }
+        }
+
+        if (!today.equals(dailyDate)) {
+            dailyDone = 0;
+        }
+        if (countsTowardDaily) {
+            dailyDone++;
+            if (dailyDone == 5) {
+                out.dailyBonusTriggered = true;
+                amount += 30;
+                if (freeze < 5) freeze++;
+            }
+        }
+
+        if (!today.equals(lastDate)) {
+            if (yesterday.equals(lastDate)) {
+                streak = Math.max(1, streak + 1);
+            } else if (twoDaysAgo.equals(lastDate) && freeze > 0) {
+                freeze--;
+                streak = Math.max(1, streak + 1);
+            } else {
+                streak = 1;
+            }
+            lastDate = today;
+        }
+
+        int oldLevel = 1 + (oldXp / 100);
+        int newXp = oldXp + amount;
+        int newLevel = 1 + (newXp / 100);
+        spendable += amount;
+
+        ContentValues cv = new ContentValues();
+        cv.put("xp", newXp);
+        cv.put("spendable_xp", spendable);
+        cv.put("streak_days", streak);
+        cv.put("freeze_cards", freeze);
+        cv.put("last_active_date", lastDate);
+        cv.put("daily_tasks_done", dailyDone);
+        cv.put("daily_date", today);
+        db.update("gamify_state", cv, "id=1", null);
+
+        out.gainedXp = amount;
+        out.newLevel = newLevel;
+        if (newLevel > oldLevel) {
+            out.leveledUp = true;
+            out.drawnCard = drawAndSaveCard(db);
+        }
+        return out;
+    }
+
+    public CardItem drawCardWithPoints(int costXp) {
+        SQLiteDatabase db = getWritableDatabase();
+        int spendable = 0;
+        try (Cursor c = db.rawQuery("SELECT spendable_xp FROM gamify_state WHERE id=1", null)) {
+            if (c.moveToFirst()) spendable = c.getInt(0);
+        }
+        if (spendable < costXp) return null;
+        ContentValues cv = new ContentValues();
+        cv.put("spendable_xp", spendable - costXp);
+        db.update("gamify_state", cv, "id=1", null);
+        return drawAndSaveCard(db);
+    }
+
+    private CardItem drawAndSaveCard(SQLiteDatabase db) {
+        java.util.List<String[]> unowned = new java.util.ArrayList<>();
+        java.util.Set<String> ownedIds = new java.util.HashSet<>();
+        try (Cursor c = db.rawQuery("SELECT card_id FROM collected_cards", null)) {
+            while (c.moveToNext()) ownedIds.add(c.getString(0));
+        }
+        for (String[] row : CARD_POOL) {
+            if (!ownedIds.contains(row[0])) unowned.add(row);
+        }
+        java.util.Random rnd = new java.util.Random();
+        String[] picked = unowned.isEmpty()
+                ? CARD_POOL[rnd.nextInt(CARD_POOL.length)]
+                : unowned.get(rnd.nextInt(unowned.size()));
+
+        ContentValues cv = new ContentValues();
+        cv.put("card_id", picked[0]);
+        cv.put("title", picked[1]);
+        cv.put("subject", picked[2]);
+        cv.put("rarity", picked[3]);
+        cv.put("flavor_text", picked[4]);
+        cv.put("obtained_at", System.currentTimeMillis());
+        db.insertWithOnConflict("collected_cards", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+
+        CardItem item = new CardItem();
+        item.cardId = picked[0];
+        item.title = picked[1];
+        item.subject = picked[2];
+        item.rarity = picked[3];
+        item.flavorText = picked[4];
+        item.owned = true;
+        return item;
+    }
+
+    public List<CardItem> getAllCardsWithOwnership() {
+        List<CardItem> list = new ArrayList<>();
+        java.util.Set<String> ownedIds = new java.util.HashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT card_id FROM collected_cards", null)) {
+            while (c.moveToNext()) ownedIds.add(c.getString(0));
+        }
+        for (String[] row : CARD_POOL) {
+            CardItem item = new CardItem();
+            item.cardId = row[0];
+            item.title = row[1];
+            item.subject = row[2];
+            item.rarity = row[3];
+            item.flavorText = row[4];
+            item.owned = ownedIds.contains(row[0]);
+            list.add(item);
+        }
+        return list;
+    }
+
+    public List<RewardItem> getRewardItems() {
+        List<RewardItem> list = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, title, cost_xp, redeemed_count FROM reward_items ORDER BY cost_xp ASC", null)) {
+            while (c.moveToNext()) {
+                RewardItem r = new RewardItem();
+                r.id = c.getLong(0);
+                r.title = c.getString(1);
+                r.costXp = c.getInt(2);
+                r.redeemedCount = c.getInt(3);
+                list.add(r);
+            }
+        }
+        return list;
+    }
+
+    public void addRewardItem(String title, int costXp) {
+        if (title == null || title.trim().isEmpty() || costXp <= 0) return;
+        ContentValues cv = new ContentValues();
+        cv.put("title", title.trim());
+        cv.put("cost_xp", costXp);
+        getWritableDatabase().insertWithOnConflict("reward_items", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public void deleteRewardItem(long id) {
+        getWritableDatabase().delete("reward_items", "id=?", new String[]{String.valueOf(id)});
+    }
+
+    public boolean redeemReward(long rewardId) {
+        SQLiteDatabase db = getWritableDatabase();
+        String title = null;
+        int cost = 0;
+        int count = 0;
+        try (Cursor c = db.rawQuery(
+                "SELECT title, cost_xp, redeemed_count FROM reward_items WHERE id=?",
+                new String[]{String.valueOf(rewardId)})) {
+            if (c.moveToFirst()) {
+                title = c.getString(0);
+                cost = c.getInt(1);
+                count = c.getInt(2);
+            }
+        }
+        if (title == null) return false;
+        int spendable = 0;
+        try (Cursor c = db.rawQuery("SELECT spendable_xp FROM gamify_state WHERE id=1", null)) {
+            if (c.moveToFirst()) spendable = c.getInt(0);
+        }
+        if (spendable < cost) return false;
+
+        db.beginTransaction();
+        try {
+            ContentValues stCv = new ContentValues();
+            stCv.put("spendable_xp", spendable - cost);
+            db.update("gamify_state", stCv, "id=1", null);
+
+            ContentValues rCv = new ContentValues();
+            rCv.put("redeemed_count", count + 1);
+            db.update("reward_items", rCv, "id=?", new String[]{String.valueOf(rewardId)});
+
+            ContentValues vCv = new ContentValues();
+            vCv.put("reward_title", title);
+            vCv.put("cost_xp", cost);
+            vCv.put("status", "pending");
+            vCv.put("created_at", System.currentTimeMillis());
+            db.insert("reward_vouchers", null, vCv);
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public List<VoucherItem> getVouchers() {
+        List<VoucherItem> list = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, reward_title, cost_xp, status, created_at FROM reward_vouchers ORDER BY created_at DESC LIMIT 20",
+                null)) {
+            while (c.moveToNext()) {
+                VoucherItem v = new VoucherItem();
+                v.id = c.getLong(0);
+                v.rewardTitle = c.getString(1);
+                v.costXp = c.getInt(2);
+                v.status = c.getString(3);
+                v.createdAt = c.getLong(4);
+                list.add(v);
+            }
+        }
+        return list;
+    }
+
+    public void verifyVoucher(long voucherId) {
+        ContentValues cv = new ContentValues();
+        cv.put("status", "verified");
+        getWritableDatabase().update("reward_vouchers", cv, "id=?", new String[]{String.valueOf(voucherId)});
     }
 }

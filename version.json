@@ -1,8 +1,8 @@
 {
-  "versionCode": 2,
-  "versionName": "2.0",
-  "dataVersion": "2026.12.18-v20",
+  "versionCode": 3,
+  "versionName": "2.1",
+  "dataVersion": "2026.12.18-v21",
   "curriculumUrl": "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json",
   "apkUrl": "https://github.com/cch0919542639-gif/study-tablet-app/releases/latest/download/study_tablet_app.apk",
-  "releaseNotes": "v2.0 (DB v20)：\n1. 離線教材擴充至 322 篇、隨堂測驗 2,238 題、數學分步解題 61 題、7000 單字 5,494 字（含全數音標/例句/CEEC 分級）\n2. 新增 Android 原生離線英文 TTS 發音（單字/例句/題目/課文，支援 1.0x / 0.75x 語速）\n3. 外部學習視窗（均一/酷課雲/三民雲端）改採桌面版瀏覽、自動隱藏下載 App 橫幅並支援沉浸式全螢幕與拖拉平衡框\n4. 新增 GitHub APK 遠端一鍵靜默升級"
+  "releaseNotes": "v2.1 (DB v21)：\n1. 新增 RPG 經驗值（XP）與學霸段位系統（見習學子 → 大考戰神）\n2. 新增每日微任務（滿 5 次送 +30 XP 與凍結卡）與連續學習天數（Streak + 凍結卡）\n3. 新增 20 張高中全科典藏卡冊（N/R/SR/SSR），升級自動贈卡或花積分抽卡\n4. 新增「家長／老師獎勵兌換商店」與 PIN 碼核銷兌換券功能"
 }
