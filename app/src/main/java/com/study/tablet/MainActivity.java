@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
     // UI 元件參照
     private TextView tvKioskBadge;
     private final Button[] subjectBtns = new Button[SUBJECTS.length];
+    private LinearLayout topBar;
     private LinearLayout bodyLayout;
     private LinearLayout leftContentContainer;
     private TextView splitHandle;
@@ -204,7 +205,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.parseColor("#F4F6F9"));
 
         // 1. 頂部導覽列
-        LinearLayout topBar = new LinearLayout(this);
+        topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(Color.parseColor("#1E293B"));
@@ -656,10 +657,14 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams leftLp = (LinearLayout.LayoutParams) leftContentContainer.getLayoutParams();
         LinearLayout.LayoutParams rightLp = (LinearLayout.LayoutParams) rightToolContainer.getLayoutParams();
         if (rightFullScreen) {
+            if (topBar != null) topBar.setVisibility(View.GONE);
+            if (bodyLayout != null) bodyLayout.setPadding(dp(4), dp(4), dp(4), dp(4));
             leftContentContainer.setVisibility(View.GONE);
             splitHandle.setVisibility(View.GONE);
             rightLp.weight = 100f;
         } else {
+            if (topBar != null) topBar.setVisibility(View.VISIBLE);
+            if (bodyLayout != null) bodyLayout.setPadding(dp(10), dp(10), dp(10), dp(10));
             leftContentContainer.setVisibility(View.VISIBLE);
             splitHandle.setVisibility(View.VISIBLE);
             leftLp.weight = leftSplitWeight;
@@ -727,7 +732,9 @@ public class MainActivity extends Activity {
         toolTabs.addView(btnExpand);
 
         tabScroll.addView(toolTabs);
-        rightToolContainer.addView(tabScroll);
+        if (!(rightFullScreen && "portal".equals(currentRightTool))) {
+            rightToolContainer.addView(tabScroll);
+        }
 
         if ("translate".equals(currentRightTool)) {
             renderTranslateTool();
@@ -1054,19 +1061,21 @@ public class MainActivity extends Activity {
     }
 
     private void renderPortalTool() {
-        TextView tvNotice = new TextView(this);
-        tvNotice.setText("🔒 嚴格白名單：僅限均一、酷課雲、三民雲端學院，已封鎖 YouTube 與所有外部網站。");
-        tvNotice.setTextSize(11);
-        tvNotice.setTextColor(Color.parseColor("#0F766E"));
-        tvNotice.setBackgroundDrawable(makeRoundBg("#F0FDFA", 6));
-        tvNotice.setPadding(dp(8), dp(6), dp(8), dp(6));
-        rightToolContainer.addView(tvNotice);
+        if (!rightFullScreen) {
+            TextView tvNotice = new TextView(this);
+            tvNotice.setText("🔒 嚴格白名單：僅限均一、酷課雲、三民雲端學院，已封鎖 YouTube 與所有外部網站。");
+            tvNotice.setTextSize(11);
+            tvNotice.setTextColor(Color.parseColor("#0F766E"));
+            tvNotice.setBackgroundDrawable(makeRoundBg("#F0FDFA", 6));
+            tvNotice.setPadding(dp(8), dp(6), dp(8), dp(6));
+            rightToolContainer.addView(tvNotice);
+        }
 
         HorizontalScrollView navScroll = new HorizontalScrollView(this);
         navScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
-        navBar.setPadding(0, dp(6), 0, dp(6));
+        navBar.setPadding(0, dp(2), 0, dp(4));
 
         final WebView webView = new WebView(this);
         WebSettings ws = webView.getSettings();
@@ -1076,6 +1085,11 @@ public class MainActivity extends Activity {
         ws.setJavaScriptCanOpenWindowsAutomatically(false);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        ws.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -1086,6 +1100,26 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.evaluateJavascript(
+                        "(function(){"
+                        + "document.documentElement.style.overflow='auto';"
+                        + "document.body.style.overflow='auto';"
+                        + "var els=document.querySelectorAll('div,section,aside,header,footer');"
+                        + "for(var i=0;i<els.length;i++){"
+                        + "  var el=els[i], st=getComputedStyle(el);"
+                        + "  if((st.position==='fixed'||st.position==='sticky') && el.offsetHeight>40 && el.offsetHeight<260){"
+                        + "    var t=(el.innerText||'').trim();"
+                        + "    if(t.indexOf('下載')>=0 && (t.indexOf('App')>=0||t.indexOf('APP')>=0||t.indexOf('行動版')>=0)){"
+                        + "      el.style.display='none';"
+                        + "    }"
+                        + "  }"
+                        + "}"
+                        + "})();", null);
             }
         });
 
@@ -1109,14 +1143,23 @@ public class MainActivity extends Activity {
         });
 
         Button btnReload = makeTabBtn("🔄", false);
-        ((LinearLayout.LayoutParams) btnReload.getLayoutParams()).setMargins(dp(4), 0, 0, 0);
+        ((LinearLayout.LayoutParams) btnReload.getLayoutParams()).setMargins(dp(4), 0, dp(4), 0);
         btnReload.setOnClickListener(v -> webView.reload());
+
+        Button btnExitFull = makeActionBtn(rightFullScreen ? "◧ 返回雙欄" : "⛶ 全螢幕", "#475569");
+        btnExitFull.setTextSize(12);
+        btnExitFull.setOnClickListener(v -> {
+            rightFullScreen = !rightFullScreen;
+            applySplitLayout();
+            refreshRightPanel();
+        });
 
         navBar.addView(btnJunyi);
         navBar.addView(btnCooc);
         navBar.addView(btnSanmin);
         navBar.addView(btnBack);
         navBar.addView(btnReload);
+        navBar.addView(btnExitFull);
         navScroll.addView(navBar);
         rightToolContainer.addView(navScroll);
 
