@@ -1,48 +1,48 @@
-# 🎓 高中智能學習平板系統（Kiosk 專注版）
+# 🎓 台灣高中智能學習平板系統（`study_tablet_app` v2.1）
 
-專為平板（如 `Lenovo Tab M8 TB300FU`、`minSdkVersion 26 / targetSdkVersion 33`）打造的 **100% 原生 Android 學習與防分心鎖機系統**。零第三方肥大套件依賴，無內建瀏覽器與外部網址跳轉，徹底杜絕學生於學習期間開啟 YouTube 或其他娛樂網站。
-
----
-
-## ✨ 核心功能
-
-1. **🔒 Kiosk 專注鎖機模式 (`StudyDeviceAdminReceiver` + `Lock Task Mode`)**
-   - 支援 Android **Device Owner** 與 **Lock Task** 鎖機：鎖定 Home 鍵、最近任務切換與返回鍵，需由家長／管理員輸入 PIN 碼（以隨機鹽值 + SHA-256 雜湊儲存）方可解除鎖定或修改設定。
-   - 應用程式內無任何 `WebView` 與外部超連結跳轉，系統強制僅允許 `https://` 雲端白名單代理端點。
-2. **📚 高中四科離線學習與隨堂測驗 (`StudyDatabaseHelper`)**
-   - 內建 **國文、英文、地科、數學** 核心教材與重點整理，採 100% 參數化 SQLite 查詢（防止 SQL Injection）。
-   - 內建四科隨堂測驗與即時詳解，無網路亦可完整學習。
-3. **🔤 英漢翻譯（離線字典 + AI 語境解析）**
-   - 離線可查詢內建高中核心單字庫（詞性、音標、釋義、例句）。
-   - 連線時可透過管理員設定的雲端代理端點呼叫 AI 進行句子翻譯與文法解析。
-4. **📐 數學分步解題教學 + 手寫算式草稿紙**
-   - 離線題庫採 **漸進式引導（提示 1 → 提示 2 → 完整推導與答案）**，避免直接抄答案。
-   - 內建觸控手寫算式草稿紙（`ScratchpadView`），可直接於平板上演算。
-   - 支援透過受控 AI 助教進行「分步驟引導解題」。
-5. **🤖 受控 AI 課業助教 (`StudyCloudClient` + `google_apps_script_Code.gs`)**
-   - API 金鑰僅存放於雲端 Google Apps Script 指令碼屬性（`GEMINI_API_KEY`），**絕不寫死於 App 程式碼中**。
-   - AI 系統提示詞嚴格限制僅回答高中「國文、英文、地科、數學」課業問題。
+專為台灣高中生與學習平板（如 `Lenovo Tab M8 TB300FU`，Android 8.0+ / API 26–33）打造的 **100% 原生 Android 離線優先＋Kiosk 專注鎖機學習系統**。無需 Gradle 或肥大第三方套件，純 Java + Android SDK 打造，徹底封鎖 YouTube 與娛樂網站，讓學生在安全受控的環境中專心學習。
 
 ---
 
-## 🛠️ 編譯、安裝與啟用 Kiosk 鎖機
+## ✨ 核心功能一覽（v2.1 / DB v21）
 
-### 1. 編譯並安裝 APK
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1
-```
+1. **📚 高中三年全 10 科離線教材與年級分類**
+   - 支援 **國文、英文、數學、物理、化學、生物、地科、歷史、地理、公民**，並可依 **全部／高一／高二／高三** 篩選。
+   - 內建 **322 篇** 教材與大考中心試卷（108 課綱單元架構 + 大考中心 CEEC 111～115 歷屆學測／分科公開試題 + 全科原創深化教材 240 課）。
+   - 內建 **2,238 題** 互動隨堂測驗（含詳細解析）與 **「🎯 7000 單字無限測驗」**。
+2. **🔤 5,494 字高中英文 7000 單字庫 ＋ 離線語音發音（TTS）**
+   - 收錄 5,494 個高中核心單字，完整標註 **CEEC Lv.1～Lv.6 分級、IPA 音標與中英雙語例句**。
+   - 採用 Android 原生離線 `TextToSpeech`（`Locale.US`），支援單字、詞組、例句、英文題目與課文朗讀，並可切換 **1.0x 正常／0.75x 慢速**。
+3. **📐 數學分步引導解題 ＋ 手寫算式草稿紙**
+   - 內建 **61 題** 高中數學分步解題（提示 1 → 提示 2 → 完整推導與答案），培養獨立思考。
+   - 內建觸控手寫草稿紙（`ScratchpadView`），可直接在平板畫面上列式演算。
+4. **🌐 嚴格白名單線上學習平台（沉浸式全螢幕）**
+   - 僅開放 **均一教育平台**、**臺北酷課雲**、**三民雲端學院**（`affairs.kh.edu.tw/8498`），嚴格阻擋外部連結與 YouTube。
+   - 採桌面版 User-Agent、自動隱藏「下載 App」浮動橫幅、支援雙指縮放與單列沉浸式全螢幕，雙欄模式下亦可拖拉中央分隔握把（`⋮`）自由調整寬度。
+5. **🏆 遊戲化激勵與家長實體獎勵商店**
+   - **RPG 經驗值（XP）與段位**：閱讀教材、練習測驗、數學解題、專注計時皆可累積 XP 升級（見習學子 → 大考戰神）。
+   - **每日微任務 ＋ 連續天數（Streak）＋ 凍結卡**：每日完成 5 次任務額外送 `+30 XP` 與凍結卡。
+   - **20 張高中全科典藏卡冊（N／R／SR／SSR）**：升級自動贈卡或用積分抽卡。
+   - **家長獎勵兌換商店**：家長可自訂獎勵與積分，學生申請兌換後由家長輸入管理員 PIN 碼核銷。
+6. **🔒 Kiosk 專注鎖機、學習進度報告與遠端 OTA 更新**
+   - 支援 **Device Owner / Lock Task Mode** 鎖機、本地學習進度統計（免連網隨時查看）、15～20 分鐘專注小提醒與 20/30/45 分鐘休息提醒。
+   - 支援 **GitHub Raw JSON 遠端同步教材題庫**，以及透過 **GitHub Releases + Device Owner `PackageInstaller` 一鍵靜默升級 APK**。
 
-### 2. 啟用完整 Device Owner Kiosk 鎖機（建議）
-> 注意：Android 規範要求裝置在設定 Device Owner 前不可存在已登入的 Google 帳號（可在平板重置後、尚未登入帳號前透過 USB 偵錯執行）。
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1 -SetDeviceOwner
-```
-或手動執行：
+---
+
+## 🛠️ 編譯、安裝與使用方式
+
+### 1. 直接安裝（台灣家長／老師推薦）
+前往本專案右側 [**Releases 頁面**](https://github.com/cch0919542639-gif/study-tablet-app/releases/latest) 下載最新 `study_tablet_app.apk` 安裝至 Android 8.0 以上平板即可使用；若要啟用完整 Kiosk 防跳出鎖機與遠端靜默更新，請於平板重設後、未登入 Google 帳號前透過 USB 偵錯執行：
 ```powershell
 adb shell dpm set-device-owner com.study.tablet/.StudyDeviceAdminReceiver
 ```
 
-### 3. 設定雲端教材同步與 AI 助教
-1. 將 `google_apps_script_Code.gs` 部署至 Google 試算表的 Apps Script，並於「指令碼屬性」設定 `GEMINI_API_KEY`。
-2. 開啟平板 App 右上角「⚙️ 管理員」，首次進入請設定 4~8 位數管理員 PIN 碼。
-3. 貼入 `https://script.google.com/macros/s/.../exec` 端點網址並儲存，即可點選「🔄 同步教材」與使用 AI 助教。
+### 2. 自行編譯（無需 Gradle）
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_and_install.ps1
+```
+
+### 3. 遠端更新教材與 App 版本
+- 平板點右上角 **「⚙️ 管理員」**（首次進入請設定 4～8 位數 PIN 碼），預設已帶入本專案的 GitHub Raw JSON 教材網址與 `version.json` 檢查網址。
+- 連上 Wi-Fi 後，點 **「🔄 同步教材」** 可更新題庫；進管理員設定點 **「📲 檢查並一鍵更新 App」** 即可自動下載新版 APK 並靜默升級。
