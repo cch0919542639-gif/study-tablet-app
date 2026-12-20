@@ -23,7 +23,7 @@ import java.util.List;
 public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "study_tablet.db";
-    private static final int DB_VERSION = 23;
+    private static final int DB_VERSION = 24;
     private final Context appContext;
 
     public static class Lesson {
@@ -128,6 +128,7 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
         seedInitialData(db);
         seedFromAssets(db);
         createGamifyTablesAndSeed(db);
+        createLessonProgressTable(db);
     }
 
     @Override
@@ -157,7 +158,9 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
                     + "is_correct INTEGER NOT NULL DEFAULT -1,"
                     + "created_at INTEGER NOT NULL)");
         }
-        if (oldVersion < 23) {
+        if (oldVersion < 24) {
+            db.execSQL("DELETE FROM lessons WHERE unit LIKE '%CEEC%' OR title LIKE '%正式試題與官方答案%'");
+            createLessonProgressTable(db);
             seedFromAssets(db);
         }
         if (oldVersion < 21) {
@@ -702,6 +705,188 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     public void clearStudyLogs() {
         getWritableDatabase().delete("study_logs", null, null);
+    }
+
+    /**
+     * 依課程主題與年級抽取最相關且未重複作答的測驗題（供本課通關測驗與錯題補考使用）。
+     */
+    public List<QuizQuestion> getRelatedQuizzesForLesson(String subject, String grade, String title,
+                                                         String unit, java.util.Set<Long> excludeIds, int limit) {
+        List<QuizQuestion> sameGrade = getQuizBySubjectAndGrade(subject, grade);
+        List<QuizQuestion> allGrade = getQuizBySubjectAndGrade(subject, "全部");
+        List<QuizQuestion> pool = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (QuizQuestion q : sameGrade) {
+            if (excludeIds == null || !excludeIds.contains(q.id)) {
+                pool.add(q);
+                seen.add(q.id);
+            }
+        }
+        for (QuizQuestion q : allGrade) {
+            if (!seen.contains(q.id) && (excludeIds == null || !excludeIds.contains(q.id))) {
+                pool.add(q);
+            }
+        }
+        if (pool.isEmpty() && !allGrade.isEmpty()) {
+            pool.addAll(allGrade); // 若全部題目皆已練習過，允許重新抽取
+        }
+        // 萃取課名與單元中的 2 字以上關鍵字進行相關性排序
+        List<String> keywords = new ArrayList<>();
+        String raw = (unit == null ? "" : unit) + " " + (title == null ? "" : title);
+        for (String tok : raw.split("[\\s、，。・：:（）()\\[\\]/\\-]+")) {
+            String t = tok.trim();
+            if (t.length() >= 2 && !"108課綱".equals(t) && !"學測衝刺".equals(t)) {
+                keywords.add(t);
+            }
+        }
+        java.util.Collections.shuffle(pool);
+        java.util.Collections.sort(pool, (a, b) -> {
+            int sa = scoreRelevance(a, grade, keywords);
+            int sb = scoreRelevance(b, grade, keywords);
+            return Integer.compare(sb, sa);
+        });
+        List<QuizQuestion> out = new ArrayList<>();
+        for (int i = 0; i < pool.size() && i < limit; i++) {
+            out.add(pool.get(i));
+        }
+        return out;
+    }
+
+    private int scoreRelevance(QuizQuestion q, String targetGrade, List<String> keywords) {
+        int score = (targetGrade != null && targetGrade.equals(q.grade)) ? 2 : 0;
+        String text = (q.question == null ? "" : q.question) + " " + (q.explanation == null ? "" : q.explanation);
+        for (String kw : keywords) {
+            if (text.contains(kw)) score += 5;
+            else if (kw.length() >= 4) {
+                for (int i = 0; i <= kw.length() - 2; i += 2) {
+                    if (text.contains(kw.substring(i, i + 2))) {
+                        score += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        return score;
+    }
+
+    /**
+     * 取得歷屆學測／分科／模擬實戰試題。
+     */
+    public List<QuizQuestion> getExamQuizBySubject(String subject) {
+        List<QuizQuestion> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        String sql = "SELECT id, subject, grade, question, opt_a, opt_b, opt_c, opt_d, correct_opt, explanation "
+                + "FROM quiz_questions WHERE subject = ? AND (question LIKE '%學測%' OR question LIKE '%分科%' OR grade = '高三') "
+                + "ORDER BY id ASC";
+        try (Cursor c = db.rawQuery(sql, new String[]{subject})) {
+            while (c.moveToNext()) {
+                QuizQuestion q = new QuizQuestion();
+                q.id = c.getLong(0);
+                q.subject = c.getString(1);
+                q.grade = c.getString(2);
+                q.question = c.getString(3);
+                q.optA = c.getString(4);
+                q.optB = c.getString(5);
+                q.optC = c.getString(6);
+                q.optD = c.getString(7);
+                q.correctOpt = c.getString(8);
+                q.explanation = c.getString(9);
+                list.add(q);
+            }
+        }
+        return list;
+    }
+
+    private void createLessonProgressTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS lesson_progress ("
+                + "lesson_key TEXT PRIMARY KEY,"
+                + "subject TEXT NOT NULL,"
+                + "grade TEXT NOT NULL,"
+                + "status INTEGER NOT NULL DEFAULT 0,"
+                + "best_score INTEGER NOT NULL DEFAULT 0,"
+                + "attempts INTEGER NOT NULL DEFAULT 0,"
+                + "updated_at TEXT NOT NULL)");
+    }
+
+    private String nowTimeStr() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.TAIWAN).format(new java.util.Date());
+    }
+
+    public void markLessonRead(String subject, String grade, String title) {
+        if (subject == null || title == null) return;
+        SQLiteDatabase db = getWritableDatabase();
+        createLessonProgressTable(db);
+        String key = subject + "|" + title;
+        String now = nowTimeStr();
+        int curStatus = 0;
+        try (Cursor c = db.rawQuery("SELECT status FROM lesson_progress WHERE lesson_key = ?", new String[]{key})) {
+            if (c.moveToFirst()) curStatus = c.getInt(0);
+        }
+        if (curStatus < 1) {
+            db.execSQL("INSERT OR REPLACE INTO lesson_progress (lesson_key, subject, grade, status, best_score, attempts, updated_at) "
+                    + "VALUES (?, ?, ?, 1, 0, 0, ?)", new Object[]{key, subject, grade == null ? "高一" : grade, now});
+        }
+    }
+
+    /**
+     * 標記課程測驗通關；回傳 true 代表「首次通關」，可發放首次通關積分。
+     */
+    public boolean markLessonPassed(String subject, String grade, String title, int score, int total) {
+        if (subject == null || title == null) return false;
+        SQLiteDatabase db = getWritableDatabase();
+        createLessonProgressTable(db);
+        String key = subject + "|" + title;
+        String now = nowTimeStr();
+        int curStatus = 0;
+        int best = 0;
+        int attempts = 0;
+        try (Cursor c = db.rawQuery("SELECT status, best_score, attempts FROM lesson_progress WHERE lesson_key = ?", new String[]{key})) {
+            if (c.moveToFirst()) {
+                curStatus = c.getInt(0);
+                best = c.getInt(1);
+                attempts = c.getInt(2);
+            }
+        }
+        boolean firstPass = (curStatus < 2);
+        int pct = total > 0 ? (score * 100 / total) : 100;
+        db.execSQL("INSERT OR REPLACE INTO lesson_progress (lesson_key, subject, grade, status, best_score, attempts, updated_at) "
+                + "VALUES (?, ?, ?, 2, ?, ?, ?)",
+                new Object[]{key, subject, grade == null ? "高一" : grade, Math.max(best, pct), attempts + 1, now});
+        return firstPass;
+    }
+
+    public void recordLessonQuizAttempt(String subject, String grade, String title, int score, int total) {
+        if (subject == null || title == null) return;
+        SQLiteDatabase db = getWritableDatabase();
+        createLessonProgressTable(db);
+        String key = subject + "|" + title;
+        String now = nowTimeStr();
+        int curStatus = 1;
+        int best = 0;
+        int attempts = 0;
+        try (Cursor c = db.rawQuery("SELECT status, best_score, attempts FROM lesson_progress WHERE lesson_key = ?", new String[]{key})) {
+            if (c.moveToFirst()) {
+                curStatus = Math.max(1, c.getInt(0));
+                best = c.getInt(1);
+                attempts = c.getInt(2);
+            }
+        }
+        int pct = total > 0 ? (score * 100 / total) : 0;
+        db.execSQL("INSERT OR REPLACE INTO lesson_progress (lesson_key, subject, grade, status, best_score, attempts, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                new Object[]{key, subject, grade == null ? "高一" : grade, curStatus, Math.max(best, pct), attempts + 1, now});
+    }
+
+    public java.util.Map<String, Integer> getLessonStatusMap(String subject) {
+        java.util.Map<String, Integer> map = new java.util.HashMap<>();
+        SQLiteDatabase db = getReadableDatabase();
+        createLessonProgressTable(db);
+        try (Cursor c = db.rawQuery("SELECT lesson_key, status FROM lesson_progress WHERE subject = ?", new String[]{subject})) {
+            while (c.moveToNext()) {
+                map.put(c.getString(0), c.getInt(1));
+            }
+        }
+        return map;
     }
 
     public List<QuizQuestion> getQuizBySubjectAndGrade(String subject, String grade) {

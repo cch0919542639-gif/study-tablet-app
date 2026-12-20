@@ -103,6 +103,13 @@ public class MainActivity extends Activity {
     private int mathHintStep = 0; // 0=題目, 1=提示1, 2=提示2, 3=詳解與答案
     private int selectedQuizIdx = 0;
     private boolean vocabQuizMode = false;
+    private boolean examQuizMode = false;
+    private boolean showMindMap = true;
+    private boolean lessonChallengeMode = false;
+    private StudyDatabaseHelper.Lesson challengeLesson = null;
+    private final List<StudyDatabaseHelper.QuizQuestion> challengeQuestions = new java.util.ArrayList<>();
+    private final java.util.Map<Integer, String> challengeAnswers = new java.util.HashMap<>();
+    private final java.util.Set<Long> challengeUsedQuizIds = new java.util.HashSet<>();
     private String lastLoggedLessonTitle = "";
     private String lastRewardedQuizQ = "";
     private String lastRewardedMathQ = "";
@@ -266,6 +273,8 @@ public class MainActivity extends Activity {
                 currentSubject = subj;
                 selectedLessonIdx = 0;
                 selectedQuizIdx = 0;
+                showMindMap = true;
+                lessonChallengeMode = false;
                 if ("英文".equals(subj)) currentRightTool = "translate";
                 else if ("數學".equals(subj)) currentRightTool = "math";
                 updateSubjectButtonStyles();
@@ -441,6 +450,7 @@ public class MainActivity extends Activity {
                 currentGrade = g;
                 selectedLessonIdx = 0;
                 selectedQuizIdx = 0;
+                lessonChallengeMode = false;
                 refreshLeftPanel();
             });
             gradeRow.addView(gBtn, gLp);
@@ -465,48 +475,97 @@ public class MainActivity extends Activity {
         }
         if (selectedLessonIdx >= lessons.size()) selectedLessonIdx = 0;
 
-        // 單元選擇按鈕列（可水平滑動）
-        HorizontalScrollView unitScroll = new HorizontalScrollView(this);
-        unitScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout selectorRow = new LinearLayout(this);
-        selectorRow.setOrientation(LinearLayout.HORIZONTAL);
-        selectorRow.setPadding(0, dp(6), 0, dp(8));
-        for (int i = 0; i < lessons.size(); i++) {
-            final int idx = i;
-            StudyDatabaseHelper.Lesson l = lessons.get(i);
-            Button b = new Button(this);
-            b.setText("[" + l.grade + "] " + l.unit + "：" + l.title);
-            b.setTextSize(12);
-            b.setAllCaps(false);
-            boolean active = (i == selectedLessonIdx);
-            b.setBackgroundDrawable(makeRoundBg(active ? "#DBEAFE" : "#F1F5F9", 6));
-            b.setTextColor(Color.parseColor(active ? "#1D4ED8" : "#475569"));
-            b.setPadding(dp(10), dp(4), dp(10), dp(4));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-            lp.setMargins(0, 0, dp(6), 0);
-            b.setOnClickListener(v -> {
-                selectedLessonIdx = idx;
-                refreshLeftPanel();
-            });
-            selectorRow.addView(b, lp);
+        java.util.Map<String, Integer> statusMap = dbHelper.getLessonStatusMap(currentSubject);
+        int passedCount = 0;
+        int readCount = 0;
+        for (StudyDatabaseHelper.Lesson l : lessons) {
+            Integer st = statusMap.get(currentSubject + "|" + l.title);
+            if (st != null && st == 2) passedCount++;
+            else if (st != null && st == 1) readCount++;
         }
-        unitScroll.addView(selectorRow);
-        leftContentContainer.addView(unitScroll);
+        int pct = lessons.isEmpty() ? 0 : (passedCount * 100 / lessons.size());
+
+        // 學科學習進度總覽列 + 心智圖切換鈕
+        LinearLayout progRow = new LinearLayout(this);
+        progRow.setOrientation(LinearLayout.HORIZONTAL);
+        progRow.setGravity(Gravity.CENTER_VERTICAL);
+        progRow.setBackgroundDrawable(makeRoundBg("#F0F9FF", 8));
+        progRow.setPadding(dp(10), dp(6), dp(10), dp(6));
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.setMargins(0, dp(4), 0, dp(6));
+
+        TextView tvProg = new TextView(this);
+        tvProg.setText("📊 " + currentSubject + "（" + currentGrade + "）進度：已通關 "
+                + passedCount + "/" + lessons.size() + " 課（" + pct + "%）｜📖 已讀 " + readCount);
+        tvProg.setTextSize(12);
+        tvProg.setTypeface(null, Typeface.BOLD);
+        tvProg.setTextColor(Color.parseColor("#0369A1"));
+        progRow.addView(tvProg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnToggleMap = makeActionBtn(showMindMap ? "📖 進入課文" : "🗺️ 課程樹狀圖", "#0F766E");
+        btnToggleMap.setOnClickListener(v -> {
+            lessonChallengeMode = false;
+            showMindMap = !showMindMap;
+            refreshLeftPanel();
+        });
+        progRow.addView(btnToggleMap);
+        leftContentContainer.addView(progRow, prLp);
+
+        if (lessonChallengeMode && challengeLesson != null) {
+            renderLessonChallengeView(lessons);
+            return;
+        }
+        if (showMindMap) {
+            renderLessonMindMap(lessons, statusMap);
+            return;
+        }
 
         StudyDatabaseHelper.Lesson current = lessons.get(selectedLessonIdx);
+        // 標記為已讀，不再於閱讀/滑動時直接贈送積分，須通過測驗才給分
+        dbHelper.markLessonRead(currentSubject, current.grade, current.title);
         if (!current.title.equals(lastLoggedLessonTitle)) {
             lastLoggedLessonTitle = current.title;
             dbHelper.recordStudyActivity(currentSubject, "閱讀教材", current.title, 0, -1);
-            grantXp(15, true, "閱讀單元");
         }
+
+        // 精簡導覽列（上一課 / 目前位置 / 下一課）
+        LinearLayout navRow = new LinearLayout(this);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        navRow.setGravity(Gravity.CENTER_VERTICAL);
+        navRow.setPadding(0, 0, 0, dp(6));
+
+        Button btnPrev = makeTabBtn("⬅️ 上一課", false);
+        btnPrev.setOnClickListener(v -> {
+            selectedLessonIdx = (selectedLessonIdx - 1 + lessons.size()) % lessons.size();
+            refreshLeftPanel();
+        });
+        navRow.addView(btnPrev);
+
+        TextView tvPos = new TextView(this);
+        tvPos.setText("📍 第 " + (selectedLessonIdx + 1) + " / " + lessons.size() + " 課");
+        tvPos.setTextSize(12);
+        tvPos.setGravity(Gravity.CENTER);
+        tvPos.setTextColor(Color.parseColor("#475569"));
+        navRow.addView(tvPos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnNext = makeTabBtn("下一課 ➡️", false);
+        btnNext.setOnClickListener(v -> {
+            selectedLessonIdx = (selectedLessonIdx + 1) % lessons.size();
+            refreshLeftPanel();
+        });
+        navRow.addView(btnNext);
+        leftContentContainer.addView(navRow);
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout contentBox = new LinearLayout(this);
         contentBox.setOrientation(LinearLayout.VERTICAL);
 
+        Integer curSt = statusMap.get(currentSubject + "|" + current.title);
+        boolean isPassed = (curSt != null && curSt == 2);
+
         TextView tvUnitTitle = new TextView(this);
-        tvUnitTitle.setText("[" + current.grade + "・" + current.unit + "] " + current.title);
+        tvUnitTitle.setText((isPassed ? "✅ " : "📖 ") + "[" + current.grade + "・" + current.unit + "] " + current.title);
         tvUnitTitle.setTextSize(17);
         tvUnitTitle.setTypeface(null, Typeface.BOLD);
         tvUnitTitle.setTextColor(Color.parseColor("#1E293B"));
@@ -555,13 +614,373 @@ public class MainActivity extends Activity {
         tvKeys.setPadding(dp(12), dp(10), dp(12), dp(10));
         contentBox.addView(tvKeys);
 
+        // 本課通關測驗區（真閱讀真測驗才給分）
+        LinearLayout challengeCard = new LinearLayout(this);
+        challengeCard.setOrientation(LinearLayout.VERTICAL);
+        challengeCard.setBackgroundDrawable(makeCardBg(isPassed ? "#DCFCE7" : "#FEF3C7", isPassed ? "#16A34A" : "#D97706"));
+        challengeCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ccLp.setMargins(0, dp(14), 0, dp(8));
+
+        TextView tvChallengeHint = new TextView(this);
+        tvChallengeHint.setText(isPassed
+                ? "✅ 本課已通過測驗並取得通關積分！想加強記憶可再挑戰一組相關題目。"
+                : "🎯 讀完本課後，需通過本課「3 題關聯測驗（答對 2 題以上）」才算過關並獲得 +30 XP！");
+        tvChallengeHint.setTextSize(13);
+        tvChallengeHint.setTypeface(null, Typeface.BOLD);
+        tvChallengeHint.setTextColor(Color.parseColor(isPassed ? "#166534" : "#92400E"));
+        tvChallengeHint.setPadding(0, 0, 0, dp(8));
+        challengeCard.addView(tvChallengeHint);
+
+        Button btnStartChallenge = makeActionBtn(
+                isPassed ? "🔄 再練習一組相關題目" : "📝 我讀完了！開始本課通關測驗",
+                isPassed ? "#16A34A" : "#EA580C");
+        btnStartChallenge.setOnClickListener(v -> startLessonChallenge(current, true));
+        challengeCard.addView(btnStartChallenge);
+        contentBox.addView(challengeCard, ccLp);
+
         scroll.addView(contentBox);
         leftContentContainer.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
+    private void renderLessonMindMap(List<StudyDatabaseHelper.Lesson> lessons, java.util.Map<String, Integer> statusMap) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout treeBox = new LinearLayout(this);
+        treeBox.setOrientation(LinearLayout.VERTICAL);
+        treeBox.setPadding(0, dp(2), 0, dp(12));
+
+        TextView tvLegend = new TextView(this);
+        tvLegend.setText("🗺️ 課程骨幹心智圖（點選節點即可跳轉；⬜ 未讀  📖 已讀待測  ✅ 已通關）");
+        tvLegend.setTextSize(12);
+        tvLegend.setTextColor(Color.parseColor("#64748B"));
+        tvLegend.setPadding(0, 0, 0, dp(8));
+        treeBox.addView(tvLegend);
+
+        // 依 年級 -> 主題單元(unit) 建立樹狀分組，保留課程原始索引以便跳轉
+        java.util.LinkedHashMap<String, java.util.LinkedHashMap<String, java.util.List<Integer>>> tree = new java.util.LinkedHashMap<>();
+        String[] gradeOrder = {"高一", "高二", "高三"};
+        for (String g : gradeOrder) {
+            tree.put(g, new java.util.LinkedHashMap<>());
+        }
+        for (int i = 0; i < lessons.size(); i++) {
+            StudyDatabaseHelper.Lesson l = lessons.get(i);
+            String g = (l.grade == null || l.grade.trim().isEmpty()) ? "高一" : l.grade.trim();
+            java.util.LinkedHashMap<String, java.util.List<Integer>> unitMap = tree.get(g);
+            if (unitMap == null) {
+                unitMap = new java.util.LinkedHashMap<>();
+                tree.put(g, unitMap);
+            }
+            String u = (l.unit == null || l.unit.trim().isEmpty()) ? "核心單元" : l.unit.trim();
+            java.util.List<Integer> idxs = unitMap.get(u);
+            if (idxs == null) {
+                idxs = new java.util.ArrayList<>();
+                unitMap.put(u, idxs);
+            }
+            idxs.add(i);
+        }
+
+        for (java.util.Map.Entry<String, java.util.LinkedHashMap<String, java.util.List<Integer>>> gEntry : tree.entrySet()) {
+            java.util.LinkedHashMap<String, java.util.List<Integer>> unitMap = gEntry.getValue();
+            if (unitMap.isEmpty()) continue;
+
+            int gTotal = 0;
+            int gPassed = 0;
+            for (java.util.List<Integer> idxs : unitMap.values()) {
+                for (int idx : idxs) {
+                    gTotal++;
+                    Integer st = statusMap.get(currentSubject + "|" + lessons.get(idx).title);
+                    if (st != null && st == 2) gPassed++;
+                }
+            }
+
+            // 年級主幹標頭
+            TextView tvGradeNode = new TextView(this);
+            tvGradeNode.setText("🌳 " + gEntry.getKey() + "骨幹（已通關 " + gPassed + " / " + gTotal + " 課）");
+            tvGradeNode.setTextSize(14);
+            tvGradeNode.setTypeface(null, Typeface.BOLD);
+            tvGradeNode.setTextColor(Color.WHITE);
+            tvGradeNode.setBackgroundDrawable(makeRoundBg("#1E3A8A", 8));
+            tvGradeNode.setPadding(dp(12), dp(7), dp(12), dp(7));
+            LinearLayout.LayoutParams gnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            gnLp.setMargins(0, dp(6), 0, dp(6));
+            treeBox.addView(tvGradeNode, gnLp);
+
+            // 各主題分枝
+            for (java.util.Map.Entry<String, java.util.List<Integer>> uEntry : unitMap.entrySet()) {
+                java.util.List<Integer> idxs = uEntry.getValue();
+                int uPassed = 0;
+                for (int idx : idxs) {
+                    Integer st = statusMap.get(currentSubject + "|" + lessons.get(idx).title);
+                    if (st != null && st == 2) uPassed++;
+                }
+
+                LinearLayout branchBox = new LinearLayout(this);
+                branchBox.setOrientation(LinearLayout.VERTICAL);
+                branchBox.setBackgroundDrawable(makeCardBg("#F8FAFC", "#CBD5E1"));
+                branchBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                bLp.setMargins(dp(10), 0, 0, dp(6));
+
+                TextView tvUnitNode = new TextView(this);
+                tvUnitNode.setText("┣ 📂 " + uEntry.getKey() + "（" + uPassed + "/" + idxs.size() + "）");
+                tvUnitNode.setTextSize(13);
+                tvUnitNode.setTypeface(null, Typeface.BOLD);
+                tvUnitNode.setTextColor(Color.parseColor("#0F766E"));
+                tvUnitNode.setPadding(0, 0, 0, dp(4));
+                branchBox.addView(tvUnitNode);
+
+                for (int k = 0; k < idxs.size(); k++) {
+                    final int lessonIdx = idxs.get(k);
+                    StudyDatabaseHelper.Lesson l = lessons.get(lessonIdx);
+                    Integer st = statusMap.get(currentSubject + "|" + l.title);
+                    int status = (st == null) ? 0 : st;
+                    boolean isCurrent = (lessonIdx == selectedLessonIdx);
+
+                    String icon = status == 2 ? "✅" : (status == 1 ? "📖" : "⬜");
+                    String prefix = (k == idxs.size() - 1) ? "   └─ " : "   ├─ ";
+                    Button nodeBtn = new Button(this);
+                    nodeBtn.setText(prefix + icon + (isCurrent ? " 📍 " : " ") + l.title);
+                    nodeBtn.setAllCaps(false);
+                    nodeBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                    nodeBtn.setTextSize(12);
+                    nodeBtn.setTextColor(Color.parseColor(
+                            status == 2 ? "#166534" : (isCurrent ? "#1D4ED8" : "#334155")));
+                    nodeBtn.setBackgroundDrawable(makeCardBg(
+                            isCurrent ? "#DBEAFE" : (status == 2 ? "#DCFCE7" : "#FFFFFF"),
+                            isCurrent ? "#2563EB" : "#E2E8F0"));
+                    nodeBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+                    LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    nLp.setMargins(dp(4), dp(2), 0, dp(2));
+                    nodeBtn.setOnClickListener(v -> {
+                        selectedLessonIdx = lessonIdx;
+                        showMindMap = false;
+                        lessonChallengeMode = false;
+                        refreshLeftPanel();
+                    });
+                    branchBox.addView(nodeBtn, nLp);
+                }
+                treeBox.addView(branchBox, bLp);
+            }
+        }
+
+        scroll.addView(treeBox);
+        leftContentContainer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    private void startLessonChallenge(StudyDatabaseHelper.Lesson lesson, boolean resetUsed) {
+        if (lesson == null) return;
+        if (resetUsed || challengeLesson == null || !lesson.title.equals(challengeLesson.title)) {
+            challengeUsedQuizIds.clear();
+        }
+        challengeLesson = lesson;
+        challengeAnswers.clear();
+        challengeQuestions.clear();
+        List<StudyDatabaseHelper.QuizQuestion> picked = dbHelper.getRelatedQuizzesForLesson(
+                lesson.subject, lesson.grade, lesson.title, lesson.unit, challengeUsedQuizIds, 3);
+        if (picked.isEmpty()) {
+            Toast.makeText(this, "此科目尚無對應測驗題目", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (StudyDatabaseHelper.QuizQuestion q : picked) {
+            challengeUsedQuizIds.add(q.id);
+        }
+        challengeQuestions.addAll(picked);
+        lessonChallengeMode = true;
+        showMindMap = false;
+        refreshLeftPanel();
+    }
+
+    private void renderLessonChallengeView(List<StudyDatabaseHelper.Lesson> lessons) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(4), 0, dp(12));
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(0, 0, 0, dp(8));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("🎯 通關測驗：" + challengeLesson.title);
+        tvTitle.setTextSize(15);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(Color.parseColor("#9A3412"));
+        headerRow.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnBack = makeActionBtn("⬅️ 回課文重讀", "#64748B");
+        btnBack.setOnClickListener(v -> {
+            lessonChallengeMode = false;
+            refreshLeftPanel();
+        });
+        headerRow.addView(btnBack);
+        box.addView(headerRow);
+
+        int total = challengeQuestions.size();
+        int passNeed = Math.max(1, (total * 2 + 2) / 3); // 3題需對2題
+
+        for (int qi = 0; qi < total; qi++) {
+            final int qIdx = qi;
+            final StudyDatabaseHelper.QuizQuestion q = challengeQuestions.get(qi);
+
+            LinearLayout qCard = new LinearLayout(this);
+            qCard.setOrientation(LinearLayout.VERTICAL);
+            qCard.setBackgroundDrawable(makeCardBg("#FFFFFF", "#CBD5E1"));
+            qCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+            LinearLayout.LayoutParams qcLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            qcLp.setMargins(0, 0, 0, dp(10));
+
+            TextView tvQ = new TextView(this);
+            tvQ.setText("第 " + (qi + 1) + " / " + total + " 題（" + q.grade + "）：\n" + q.question);
+            tvQ.setTextSize(14);
+            tvQ.setTypeface(null, Typeface.BOLD);
+            tvQ.setTextColor(Color.parseColor("#0F172A"));
+            tvQ.setPadding(0, 0, 0, dp(8));
+            qCard.addView(tvQ);
+
+            String chosen = challengeAnswers.get(qIdx);
+            boolean answered = (chosen != null);
+
+            String[] labels = {"A", "B", "C", "D"};
+            String[] opts = {q.optA, q.optB, q.optC, q.optD};
+            for (int oi = 0; oi < 4; oi++) {
+                final String choice = labels[oi];
+                Button ob = new Button(this);
+                ob.setText(choice + ". " + opts[oi]);
+                ob.setAllCaps(false);
+                ob.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                ob.setTextSize(13);
+
+                String bg = "#F8FAFC";
+                String border = "#CBD5E1";
+                String tc = "#1E293B";
+                if (answered) {
+                    boolean isCorrectOpt = choice.equalsIgnoreCase(q.correctOpt);
+                    boolean isChosen = choice.equalsIgnoreCase(chosen);
+                    if (isCorrectOpt) {
+                        bg = "#DCFCE7";
+                        border = "#16A34A";
+                        tc = "#166534";
+                    } else if (isChosen) {
+                        bg = "#FEE2E2";
+                        border = "#DC2626";
+                        tc = "#991B1B";
+                    }
+                }
+                ob.setTextColor(Color.parseColor(tc));
+                ob.setBackgroundDrawable(makeCardBg(bg, border));
+                ob.setPadding(dp(10), dp(8), dp(10), dp(8));
+                ob.setEnabled(!answered);
+                LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                oLp.setMargins(0, 0, 0, dp(5));
+                ob.setOnClickListener(v -> {
+                    boolean isRight = choice.equalsIgnoreCase(q.correctOpt);
+                    challengeAnswers.put(qIdx, choice);
+                    dbHelper.recordStudyActivity(currentSubject, "單元通關測驗", q.question, 0, isRight ? 1 : 0);
+                    refreshLeftPanel();
+                });
+                qCard.addView(ob, oLp);
+            }
+
+            if (answered) {
+                boolean isRight = chosen.equalsIgnoreCase(q.correctOpt);
+                TextView tvExp = new TextView(this);
+                tvExp.setText((isRight ? "✅ 答對了！\n" : "❌ 答錯了，正確答案是 " + q.correctOpt + "。\n")
+                        + "【解析】" + q.explanation);
+                tvExp.setTextSize(13);
+                tvExp.setTextColor(Color.parseColor(isRight ? "#166534" : "#991B1B"));
+                tvExp.setBackgroundDrawable(makeRoundBg(isRight ? "#F0FDF4" : "#FEF2F2", 6));
+                tvExp.setPadding(dp(10), dp(8), dp(10), dp(8));
+                qCard.addView(tvExp);
+            }
+            box.addView(qCard, qcLp);
+        }
+
+        // 若全數作答完畢，顯示結算與補考/通關按鈕
+        if (challengeAnswers.size() == total) {
+            int correctCount = 0;
+            for (int qi = 0; qi < total; qi++) {
+                String ch = challengeAnswers.get(qi);
+                if (ch != null && ch.equalsIgnoreCase(challengeQuestions.get(qi).correctOpt)) {
+                    correctCount++;
+                }
+            }
+            boolean passed = (correctCount >= passNeed);
+
+            LinearLayout resCard = new LinearLayout(this);
+            resCard.setOrientation(LinearLayout.VERTICAL);
+            resCard.setBackgroundDrawable(makeCardBg(passed ? "#DCFCE7" : "#FEE2E2", passed ? "#16A34A" : "#DC2626"));
+            resCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+            TextView tvRes = new TextView(this);
+            tvRes.setTextSize(14);
+            tvRes.setTypeface(null, Typeface.BOLD);
+            if (passed) {
+                boolean firstPass = dbHelper.markLessonPassed(
+                        challengeLesson.subject, challengeLesson.grade, challengeLesson.title, correctCount, total);
+                if (firstPass) {
+                    grantXp(30, true, "通關單元：" + challengeLesson.title);
+                    tvRes.setText("🎉 恭喜通關！答對 " + correctCount + " / " + total + " 題，首次通關獲得 +30 XP！");
+                } else {
+                    tvRes.setText("✅ 複習通過！答對 " + correctCount + " / " + total + " 題，觀念很穩固！");
+                }
+                tvRes.setTextColor(Color.parseColor("#166534"));
+            } else {
+                dbHelper.recordLessonQuizAttempt(
+                        challengeLesson.subject, challengeLesson.grade, challengeLesson.title, correctCount, total);
+                tvRes.setText("💪 尚未通關（答對 " + correctCount + " / " + total + " 題，需答對 " + passNeed
+                        + " 題以上才給予積分）。\n請先看完上方錯題解析，再挑戰一組新的相關試題！");
+                tvRes.setTextColor(Color.parseColor("#991B1B"));
+            }
+            resCard.addView(tvRes);
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setPadding(0, dp(10), 0, 0);
+
+            if (passed) {
+                Button btnNextLesson = makeActionBtn("➡️ 前往下一課", "#16A34A");
+                btnNextLesson.setOnClickListener(v -> {
+                    lessonChallengeMode = false;
+                    selectedLessonIdx = (selectedLessonIdx + 1) % lessons.size();
+                    refreshLeftPanel();
+                });
+                btnRow.addView(btnNextLesson);
+
+                Button btnMap = makeActionBtn("🗺️ 回課程樹狀圖", "#0F766E");
+                ((LinearLayout.LayoutParams) btnMap.getLayoutParams()).setMargins(dp(8), 0, 0, 0);
+                btnMap.setOnClickListener(v -> {
+                    lessonChallengeMode = false;
+                    showMindMap = true;
+                    refreshLeftPanel();
+                });
+                btnRow.addView(btnMap);
+            } else {
+                Button btnRetryNew = makeActionBtn("🔄 看完解析了，挑戰 3 題新的相關試題", "#EA580C");
+                btnRetryNew.setOnClickListener(v -> startLessonChallenge(challengeLesson, false));
+                btnRow.addView(btnRetryNew);
+            }
+            resCard.addView(btnRow);
+            box.addView(resCard);
+        }
+
+        scroll.addView(box);
+        leftContentContainer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
     private void renderQuizView() {
-        List<StudyDatabaseHelper.QuizQuestion> list = dbHelper.getQuizBySubjectAndGrade(currentSubject, currentGrade);
+        List<StudyDatabaseHelper.QuizQuestion> list = examQuizMode
+                ? dbHelper.getExamQuizBySubject(currentSubject)
+                : dbHelper.getQuizBySubjectAndGrade(currentSubject, currentGrade);
         StudyDatabaseHelper.QuizQuestion q = null;
         if (vocabQuizMode && "英文".equals(currentSubject)) {
             q = dbHelper.generateRandomVocabQuiz();
@@ -584,19 +1003,26 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, dp(10), 0, 0);
 
+        // 測驗題庫模式切換：隨堂題庫 / 歷屆學測・分科實戰題庫 / （英文）7000單字
+        LinearLayout modeBar = new LinearLayout(this);
+        modeBar.setOrientation(LinearLayout.HORIZONTAL);
+        modeBar.setPadding(0, 0, 0, dp(8));
+        Button btnNormal = makeTabBtn("📝 單元測驗題庫", !examQuizMode && !vocabQuizMode);
+        btnNormal.setOnClickListener(v -> { examQuizMode = false; vocabQuizMode = false; selectedQuizIdx = 0; refreshLeftPanel(); });
+        modeBar.addView(btnNormal);
+
+        Button btnExam = makeTabBtn("📜 歷屆學測／分科題庫", examQuizMode && !vocabQuizMode);
+        ((LinearLayout.LayoutParams) btnExam.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+        btnExam.setOnClickListener(v -> { examQuizMode = true; vocabQuizMode = false; selectedQuizIdx = 0; refreshLeftPanel(); });
+        modeBar.addView(btnExam);
+
         if ("英文".equals(currentSubject)) {
-            LinearLayout vRow = new LinearLayout(this);
-            vRow.setOrientation(LinearLayout.HORIZONTAL);
-            vRow.setPadding(0, 0, 0, dp(8));
-            Button btnCeec = makeTabBtn("📝 歷屆學測題 (" + list.size() + ")", !vocabQuizMode);
-            btnCeec.setOnClickListener(v -> { vocabQuizMode = false; refreshLeftPanel(); });
-            Button btnVocab = makeTabBtn("🎯 7000 單字無限測驗", vocabQuizMode);
+            Button btnVocab = makeTabBtn("🎯 7000 單字", vocabQuizMode);
             ((LinearLayout.LayoutParams) btnVocab.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
-            btnVocab.setOnClickListener(v -> { vocabQuizMode = true; refreshLeftPanel(); });
-            vRow.addView(btnCeec);
-            vRow.addView(btnVocab);
-            box.addView(vRow);
+            btnVocab.setOnClickListener(v -> { vocabQuizMode = true; examQuizMode = false; refreshLeftPanel(); });
+            modeBar.addView(btnVocab);
         }
+        box.addView(modeBar);
 
         TextView tvProgress = new TextView(this);
         tvProgress.setText(vocabQuizMode && "英文".equals(currentSubject)
@@ -628,6 +1054,9 @@ public class MainActivity extends Activity {
         tvFeedback.setPadding(dp(12), dp(10), dp(12), dp(10));
         tvFeedback.setVisibility(View.GONE);
 
+        final Button btnRelatedRetry = makeActionBtn("🔄 看完解析了，挑戰相關新題", "#EA580C");
+        btnRelatedRetry.setVisibility(View.GONE);
+
         String[] labels = {"A", "B", "C", "D"};
         String[] opts = {q.optA, q.optB, q.optC, q.optD};
         for (int i = 0; i < 4; i++) {
@@ -646,20 +1075,35 @@ public class MainActivity extends Activity {
             optBtn.setOnClickListener(v -> {
                 boolean isRight = choice.equalsIgnoreCase(activeQ.correctOpt);
                 dbHelper.recordStudyActivity(currentSubject, "隨堂測驗", activeQ.question, 0, isRight ? 1 : 0);
-                if (!activeQ.question.equals(lastRewardedQuizQ)) {
+                // 只有答對才給分，答錯不給分並顯示解析與相關題重測
+                if (isRight && !activeQ.question.equals(lastRewardedQuizQ)) {
                     lastRewardedQuizQ = activeQ.question;
-                    grantXp(isRight ? 10 : 2, true, isRight ? "測驗答對" : "練習參與");
+                    grantXp(10, true, "測驗答對");
                 }
                 tvFeedback.setVisibility(View.VISIBLE);
                 tvFeedback.setBackgroundDrawable(makeRoundBg(isRight ? "#DCFCE7" : "#FEE2E2", 8));
                 tvFeedback.setTextColor(Color.parseColor(isRight ? "#166534" : "#991B1B"));
-                tvFeedback.setText((isRight ? "✅ 答對了！\n" : "❌ 再想想看，正確答案是 " + activeQ.correctOpt + "。\n")
+                tvFeedback.setText((isRight ? "✅ 答對了！(+10 XP)\n" : "❌ 答錯了（不給分），正確答案是 " + activeQ.correctOpt + "。\n")
                         + "【解析】" + activeQ.explanation);
+                if (!isRight && !vocabQuizMode && list.size() > 1) {
+                    btnRelatedRetry.setVisibility(View.VISIBLE);
+                }
             });
             box.addView(optBtn, lp);
         }
 
         box.addView(tvFeedback);
+
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        rLp.setMargins(0, dp(8), 0, 0);
+        btnRelatedRetry.setOnClickListener(v -> {
+            if (!list.isEmpty()) {
+                selectedQuizIdx = (selectedQuizIdx + 1 + new Random().nextInt(Math.max(1, list.size() - 1))) % list.size();
+            }
+            refreshLeftPanel();
+        });
+        box.addView(btnRelatedRetry, rLp);
 
         if (vocabQuizMode && "英文".equals(currentSubject) || list.size() > 1) {
             Button btnNext = makeTabBtn("下一題 ➡️", true);

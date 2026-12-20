@@ -1,8 +1,8 @@
 {
-  "versionCode": 5,
-  "versionName": "2.3",
-  "dataVersion": "2026.12.20-v23",
+  "versionCode": 6,
+  "versionName": "2.4",
+  "dataVersion": "2026.12.20-v24",
   "curriculumUrl": "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json",
   "apkUrl": "https://github.com/cch0919542639-gif/study-tablet-app/releases/latest/download/study_tablet_app.apk",
-  "releaseNotes": "v2.3 (DB v23)：\n1. 匯入 B 批 v13 大型補充教材：新增 180 篇原創單元教材（10 科各新增 18 課）與 720 題測驗試題\n2. 離線資料庫累計達：603 篇課程單元、5,494 個英文單字、61 題數學分步解題、2,958 題測驗試題"
+  "releaseNotes": "v2.4 (DB v24)：\n1. 移除 52 篇不可作答的純文字試卷課程，改為「📜 歷屆學測／分科題庫」於測驗區線上互動練習\n2. 新增「🗺️ 課程骨幹心智圖／樹狀導覽」與進度統計，清楚顯示高一～高三各主題單元與未讀／已讀／已通關狀態\n3. 改為「真實闖關積分制」：取消滑過／點進課文自動給分，須完成本課 3 題通關測驗（答對 2 題以上）才給 +30 XP\n4. 測驗答錯不給分並顯示詳細解析，未通關時可點擊抽取不重複的相關新試題補考，直到真正理解過關"
 }
