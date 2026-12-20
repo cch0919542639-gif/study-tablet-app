@@ -618,6 +618,8 @@ public class MainActivity extends Activity {
             renderLessonVocabSection(contentBox, current);
         } else if ("數學".equals(currentSubject)) {
             renderLessonMathExamples(contentBox, current);
+        } else if ("物理".equals(currentSubject) || "化學".equals(currentSubject)) {
+            renderScienceDiagramIfApplicable(contentBox, current);
         }
 
         // 本課通關測驗區（真閱讀真測驗才給分）
@@ -2706,5 +2708,358 @@ public class MainActivity extends Activity {
         }
         if (!hasLetter) return "";
         return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    private void renderScienceDiagramIfApplicable(LinearLayout contentBox, StudyDatabaseHelper.Lesson lesson) {
+        String key = detectDiagramType(lesson.subject, lesson.title, lesson.unit);
+        if (key == null) return;
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundDrawable(makeCardBg("#F8FAFC", "#CBD5E1"));
+        card.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.setMargins(0, dp(12), 0, dp(4));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("🖼️ 原理圖解說明（對照上方公式與例題理解）");
+        tvTitle.setTextSize(13);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(Color.parseColor("#0F766E"));
+        tvTitle.setPadding(0, 0, 0, dp(6));
+        card.addView(tvTitle);
+
+        ScienceDiagramView dv = new ScienceDiagramView(this, key);
+        card.addView(dv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(210)));
+        contentBox.addView(card, cLp);
+    }
+
+    private String detectDiagramType(String subject, String title, String unit) {
+        String s = ((title == null ? "" : title) + " " + (unit == null ? "" : unit));
+        if ("物理".equals(subject)) {
+            if (s.contains("等加速") || s.contains("運動學")) return "phy_vt";
+            if (s.contains("拋體")) return "phy_projectile";
+            if (s.contains("牛頓") || s.contains("摩擦") || s.contains("靜力") || s.contains("力學") || s.contains("力矩")) return "phy_incline";
+            if (s.contains("電路") || s.contains("歐姆") || s.contains("電流") || s.contains("克希荷夫") || s.contains("基爾霍夫") || s.contains("電容器")) return "phy_circuit";
+            if (s.contains("光") || s.contains("波") || s.contains("折射") || s.contains("透鏡") || s.contains("干涉")) return "phy_optics";
+            return "phy_incline";
+        }
+        if ("化學".equals(subject)) {
+            if (s.contains("原子") || s.contains("週期表")) return "chem_atom";
+            if (s.contains("鍵") || s.contains("極性") || s.contains("分子形狀")) return "chem_bond";
+            if (s.contains("活化能") || s.contains("反應熱") || s.contains("反應速率") || s.contains("焓") || s.contains("催化")) return "chem_energy";
+            if (s.contains("滴定") || s.contains("酸鹼") || s.contains("pH") || s.contains("緩衝")) return "chem_titration";
+            if (s.contains("電池") || s.contains("電化學") || s.contains("氧化還原")) return "chem_battery";
+            return "chem_energy";
+        }
+        return null;
+    }
+
+    /**
+     * 原生向量科學圖解畫布：100% 離線清晰繪製物理與化學核心原理圖。
+     */
+    private static class ScienceDiagramView extends View {
+        private final String type;
+        private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ScienceDiagramView(Context ctx, String type) {
+            super(ctx);
+            this.type = type;
+            linePaint.setStyle(Paint.Style.STROKE);
+            linePaint.setStrokeWidth(4f);
+            fillPaint.setStyle(Paint.Style.FILL);
+            textPaint.setTextSize(26f);
+            textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            dashPaint.setStyle(Paint.Style.STROKE);
+            dashPaint.setStrokeWidth(3f);
+            dashPaint.setPathEffect(new android.graphics.DashPathEffect(new float[]{10f, 8f}, 0));
+        }
+
+        private void drawArrow(Canvas c, float x1, float y1, float x2, float y2, int color) {
+            linePaint.setColor(color);
+            c.drawLine(x1, y1, x2, y2, linePaint);
+            double ang = Math.atan2(y2 - y1, x2 - x1);
+            float len = 14f;
+            c.drawLine(x2, y2, (float) (x2 - len * Math.cos(ang - 0.5)), (float) (y2 - len * Math.sin(ang - 0.5)), linePaint);
+            c.drawLine(x2, y2, (float) (x2 - len * Math.cos(ang + 0.5)), (float) (y2 - len * Math.sin(ang + 0.5)), linePaint);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            c.drawColor(Color.WHITE);
+
+            if ("phy_vt".equals(type)) {
+                drawPhyVt(c, w, h);
+            } else if ("phy_incline".equals(type)) {
+                drawPhyIncline(c, w, h);
+            } else if ("phy_projectile".equals(type)) {
+                drawPhyProjectile(c, w, h);
+            } else if ("phy_circuit".equals(type)) {
+                drawPhyCircuit(c, w, h);
+            } else if ("phy_optics".equals(type)) {
+                drawPhyOptics(c, w, h);
+            } else if ("chem_atom".equals(type)) {
+                drawChemAtom(c, w, h);
+            } else if ("chem_bond".equals(type)) {
+                drawChemBond(c, w, h);
+            } else if ("chem_energy".equals(type)) {
+                drawChemEnergy(c, w, h);
+            } else if ("chem_titration".equals(type)) {
+                drawChemTitration(c, w, h);
+            } else if ("chem_battery".equals(type)) {
+                drawChemBattery(c, w, h);
+            }
+        }
+
+        private void drawPhyVt(Canvas c, float w, float h) {
+            float ox = w * 0.14f, oy = h * 0.82f;
+            drawArrow(c, ox, oy, w * 0.88f, oy, Color.parseColor("#334155"));
+            drawArrow(c, ox, oy, ox, h * 0.12f, Color.parseColor("#334155"));
+            textPaint.setColor(Color.parseColor("#0F172A"));
+            c.drawText("v (m/s)", ox - 20, h * 0.10f, textPaint);
+            c.drawText("t (s)", w * 0.84f, oy + 28, textPaint);
+
+            Path area = new Path();
+            area.moveTo(ox, oy - h * 0.18f);
+            area.lineTo(w * 0.72f, h * 0.22f);
+            area.lineTo(w * 0.72f, oy);
+            area.lineTo(ox, oy);
+            area.close();
+            fillPaint.setColor(Color.parseColor("#DBEAFE"));
+            c.drawPath(area, fillPaint);
+
+            linePaint.setColor(Color.parseColor("#2563EB"));
+            c.drawLine(ox, oy - h * 0.18f, w * 0.72f, h * 0.22f, linePaint);
+            dashPaint.setColor(Color.parseColor("#64748B"));
+            c.drawLine(w * 0.72f, h * 0.22f, w * 0.72f, oy, dashPaint);
+
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("v₀", ox - 38, oy - h * 0.17f, textPaint);
+            c.drawText("斜率 = 加速度 a", w * 0.30f, h * 0.30f, textPaint);
+            textPaint.setColor(Color.parseColor("#0369A1"));
+            c.drawText("藍色梯形面積 = 位移 Δx = ½(v₀+v)t", w * 0.24f, oy - h * 0.12f, textPaint);
+        }
+
+        private void drawPhyIncline(Canvas c, float w, float h) {
+            float x1 = w * 0.18f, y1 = h * 0.84f;
+            float x2 = w * 0.82f, y2 = h * 0.84f;
+            float x3 = w * 0.82f, y3 = h * 0.26f;
+            linePaint.setColor(Color.parseColor("#475569"));
+            c.drawLine(x1, y1, x2, y2, linePaint);
+            c.drawLine(x2, y2, x3, y3, linePaint);
+            c.drawLine(x1, y1, x3, y3, linePaint);
+
+            float cx = w * 0.52f, cy = h * 0.50f;
+            fillPaint.setColor(Color.parseColor("#FDE68A"));
+            c.drawCircle(cx, cy, 18f, fillPaint);
+            linePaint.setColor(Color.parseColor("#D97706"));
+            c.drawCircle(cx, cy, 18f, linePaint);
+
+            drawArrow(c, cx, cy, cx, cy + h * 0.28f, Color.parseColor("#DC2626")); // mg
+            drawArrow(c, cx, cy, cx - w * 0.10f, cy - h * 0.22f, Color.parseColor("#16A34A")); // N
+            drawArrow(c, cx, cy, cx + w * 0.14f, cy - h * 0.12f, Color.parseColor("#2563EB")); // f
+            drawArrow(c, cx, cy, cx - w * 0.14f, cy + h * 0.12f, Color.parseColor("#9333EA")); // mgsin
+
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("mg (重力)", cx + 8, cy + h * 0.27f, textPaint);
+            textPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawText("正向力 N", cx - w * 0.15f, cy - h * 0.24f, textPaint);
+            textPaint.setColor(Color.parseColor("#2563EB"));
+            c.drawText("摩擦力 f", cx + w * 0.15f, cy - h * 0.10f, textPaint);
+            textPaint.setColor(Color.parseColor("#9333EA"));
+            c.drawText("下滑分力 mg·sinθ", cx - w * 0.34f, cy + h * 0.12f, textPaint);
+            textPaint.setColor(Color.parseColor("#334155"));
+            c.drawText("θ", x1 + 42, y1 - 8, textPaint);
+        }
+
+        private void drawPhyProjectile(Canvas c, float w, float h) {
+            float sx = w * 0.15f, sy = h * 0.25f;
+            float gx = w * 0.85f, gy = h * 0.82f;
+            linePaint.setColor(Color.parseColor("#475569"));
+            c.drawLine(w * 0.05f, sy, sx, sy, linePaint);
+            c.drawLine(sx, sy, sx, gy, linePaint);
+            c.drawLine(w * 0.05f, gy, gx, gy, linePaint);
+
+            Path arc = new Path();
+            arc.moveTo(sx, sy);
+            arc.quadTo(w * 0.55f, sy, w * 0.78f, gy);
+            dashPaint.setColor(Color.parseColor("#2563EB"));
+            c.drawPath(arc, dashPaint);
+
+            drawArrow(c, sx, sy, sx + w * 0.18f, sy, Color.parseColor("#16A34A"));
+            drawArrow(c, sx, sy, sx, sy + h * 0.22f, Color.parseColor("#DC2626"));
+            textPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawText("水平等速 vx (不變)", sx + w * 0.06f, sy - 12, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("鉛直自由落體 g", sx + 10, sy + h * 0.22f, textPaint);
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("水平射程 R = vx · t", w * 0.42f, gy - 14, textPaint);
+        }
+
+        private void drawPhyCircuit(Canvas c, float w, float h) {
+            float l = w * 0.18f, r = w * 0.82f, t = h * 0.25f, b = h * 0.75f;
+            linePaint.setColor(Color.parseColor("#334155"));
+            c.drawRect(l, t, r, b, linePaint);
+            // 電池
+            fillPaint.setColor(Color.WHITE);
+            c.drawRect(l - 12, h * 0.42f, l + 12, h * 0.58f, fillPaint);
+            linePaint.setColor(Color.parseColor("#DC2626"));
+            c.drawLine(l - 22, h * 0.45f, l + 22, h * 0.45f, linePaint);
+            linePaint.setColor(Color.parseColor("#334155"));
+            c.drawLine(l - 12, h * 0.55f, l + 12, h * 0.55f, linePaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("電池 V", l - 85, h * 0.52f, textPaint);
+            // 電阻 R1, R2
+            fillPaint.setColor(Color.parseColor("#DBEAFE"));
+            c.drawRect(w * 0.34f, t - 16, w * 0.48f, t + 16, fillPaint);
+            c.drawRect(w * 0.60f, t - 16, w * 0.74f, t + 16, fillPaint);
+            linePaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawRect(w * 0.34f, t - 16, w * 0.48f, t + 16, linePaint);
+            c.drawRect(w * 0.60f, t - 16, w * 0.74f, t + 16, linePaint);
+            textPaint.setColor(Color.parseColor("#1E3A8A"));
+            c.drawText("R₁", w * 0.39f, t + 8, textPaint);
+            c.drawText("R₂", w * 0.65f, t + 8, textPaint);
+            drawArrow(c, w * 0.40f, b, w * 0.62f, b, Color.parseColor("#EA580C"));
+            textPaint.setColor(Color.parseColor("#EA580C"));
+            c.drawText("電流 I = V / (R₁ + R₂)", w * 0.34f, b - 14, textPaint);
+        }
+
+        private void drawPhyOptics(Canvas c, float w, float h) {
+            float my = h * 0.50f, cx = w * 0.50f;
+            fillPaint.setColor(Color.parseColor("#E0F2FE"));
+            c.drawRect(w * 0.08f, my, w * 0.92f, h * 0.90f, fillPaint);
+            linePaint.setColor(Color.parseColor("#0284C7"));
+            c.drawLine(w * 0.08f, my, w * 0.92f, my, linePaint);
+            dashPaint.setColor(Color.parseColor("#64748B"));
+            c.drawLine(cx, h * 0.12f, cx, h * 0.88f, dashPaint);
+            drawArrow(c, w * 0.24f, h * 0.16f, cx, my, Color.parseColor("#DC2626"));
+            drawArrow(c, cx, my, w * 0.66f, h * 0.84f, Color.parseColor("#16A34A"));
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("入射光 (θ₁)", w * 0.18f, h * 0.30f, textPaint);
+            textPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawText("折射光 (θ₂) n₁sinθ₁ = n₂sinθ₂", w * 0.55f, h * 0.72f, textPaint);
+            textPaint.setColor(Color.parseColor("#475569"));
+            c.drawText("法線", cx + 8, h * 0.18f, textPaint);
+        }
+
+        private void drawChemAtom(Canvas c, float w, float h) {
+            float cx = w * 0.38f, cy = h * 0.50f;
+            linePaint.setColor(Color.parseColor("#94A3B8"));
+            c.drawCircle(cx, cy, 42f, linePaint);
+            c.drawCircle(cx, cy, 74f, linePaint);
+            fillPaint.setColor(Color.parseColor("#EF4444"));
+            c.drawCircle(cx, cy, 16f, fillPaint);
+            fillPaint.setColor(Color.parseColor("#2563EB"));
+            c.drawCircle(cx - 42f, cy, 7f, fillPaint);
+            c.drawCircle(cx + 42f, cy, 7f, fillPaint);
+            c.drawCircle(cx, cy - 74f, 7f, fillPaint);
+            c.drawCircle(cx, cy + 74f, 7f, fillPaint);
+            c.drawCircle(cx - 74f, cy, 7f, fillPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("原子核 (質子p⁺ + 中子n⁰)", w * 0.58f, h * 0.32f, textPaint);
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("外層電子 e⁻ (決定化學性質)", w * 0.58f, h * 0.56f, textPaint);
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("原子序 = 質子數 = 中性電子數", w * 0.58f, h * 0.78f, textPaint);
+        }
+
+        private void drawChemBond(Canvas c, float w, float h) {
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("1. 離子鍵 (電子轉移：金屬→非金屬)", w * 0.08f, h * 0.25f, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("Na (失e⁻) ──e⁻──▶ Cl (得e⁻)  ⇒  Na⁺ Cl⁻ 靜電吸引", w * 0.12f, h * 0.42f, textPaint);
+
+            linePaint.setColor(Color.parseColor("#CBD5E1"));
+            c.drawLine(w * 0.08f, h * 0.54f, w * 0.92f, h * 0.54f, linePaint);
+
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("2. 共價鍵 (共用電子對：非金屬＋非金屬)", w * 0.08f, h * 0.70f, textPaint);
+            textPaint.setColor(Color.parseColor("#334155"));
+            c.drawText("H  :  O  :  H   (共用電子對達穩定八隅體)", w * 0.12f, h * 0.86f, textPaint);
+        }
+
+        private void drawChemEnergy(Canvas c, float w, float h) {
+            float ox = w * 0.12f, oy = h * 0.84f;
+            drawArrow(c, ox, oy, w * 0.90f, oy, Color.parseColor("#334155"));
+            drawArrow(c, ox, oy, ox, h * 0.12f, Color.parseColor("#334155"));
+            textPaint.setColor(Color.parseColor("#0F172A"));
+            c.drawText("位能", ox - 45, h * 0.14f, textPaint);
+            c.drawText("反應途徑", w * 0.78f, oy + 26, textPaint);
+
+            Path curve = new Path();
+            curve.moveTo(w * 0.16f, h * 0.45f);
+            curve.lineTo(w * 0.28f, h * 0.45f);
+            curve.quadTo(w * 0.48f, h * 0.08f, w * 0.66f, h * 0.72f);
+            curve.lineTo(w * 0.84f, h * 0.72f);
+            linePaint.setColor(Color.parseColor("#DC2626"));
+            c.drawPath(curve, linePaint);
+
+            Path cat = new Path();
+            cat.moveTo(w * 0.28f, h * 0.45f);
+            cat.quadTo(w * 0.48f, h * 0.24f, w * 0.66f, h * 0.72f);
+            dashPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawPath(cat, dashPaint);
+
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("活化能 Ea", w * 0.40f, h * 0.16f, textPaint);
+            textPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawText("加催化劑 (降低 Ea)", w * 0.42f, h * 0.36f, textPaint);
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("反應物", w * 0.16f, h * 0.40f, textPaint);
+            c.drawText("產物 (ΔH < 0 放熱)", w * 0.66f, h * 0.66f, textPaint);
+        }
+
+        private void drawChemTitration(Canvas c, float w, float h) {
+            float ox = w * 0.14f, oy = h * 0.84f;
+            drawArrow(c, ox, oy, w * 0.88f, oy, Color.parseColor("#334155"));
+            drawArrow(c, ox, oy, ox, h * 0.12f, Color.parseColor("#334155"));
+            textPaint.setColor(Color.parseColor("#0F172A"));
+            c.drawText("pH", ox - 38, h * 0.14f, textPaint);
+            c.drawText("加入 NaOH 體積", w * 0.68f, oy + 26, textPaint);
+
+            Path p = new Path();
+            p.moveTo(ox + 10, h * 0.74f);
+            p.lineTo(w * 0.45f, h * 0.68f);
+            p.lineTo(w * 0.50f, h * 0.24f);
+            p.lineTo(w * 0.82f, h * 0.20f);
+            linePaint.setColor(Color.parseColor("#7C3AED"));
+            c.drawPath(p, linePaint);
+
+            fillPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawCircle(w * 0.475f, h * 0.46f, 8f, fillPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("當量點 (pH=7, H⁺=OH⁻)", w * 0.51f, h * 0.48f, textPaint);
+        }
+
+        private void drawChemBattery(Canvas c, float w, float h) {
+            linePaint.setColor(Color.parseColor("#475569"));
+            c.drawRect(w * 0.14f, h * 0.36f, w * 0.38f, h * 0.84f, linePaint);
+            c.drawRect(w * 0.62f, h * 0.36f, w * 0.86f, h * 0.84f, linePaint);
+            // 導線與電子流
+            drawArrow(c, w * 0.26f, h * 0.20f, w * 0.74f, h * 0.20f, Color.parseColor("#EA580C"));
+            linePaint.setColor(Color.parseColor("#EA580C"));
+            c.drawLine(w * 0.26f, h * 0.20f, w * 0.26f, h * 0.65f, linePaint);
+            c.drawLine(w * 0.74f, h * 0.20f, w * 0.74f, h * 0.65f, linePaint);
+            // 鹽橋
+            linePaint.setColor(Color.parseColor("#0F766E"));
+            c.drawRect(w * 0.34f, h * 0.46f, w * 0.66f, h * 0.56f, linePaint);
+            textPaint.setColor(Color.parseColor("#EA580C"));
+            c.drawText("電子流 e⁻ (負極 Zn → 正極 Cu)", w * 0.28f, h * 0.14f, textPaint);
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("鹽橋 (維持電中性)", w * 0.40f, h * 0.42f, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("Zn→Zn²⁺+2e⁻", w * 0.15f, h * 0.76f, textPaint);
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("Cu²⁺+2e⁻→Cu", w * 0.63f, h * 0.76f, textPaint);
+        }
     }
 }
