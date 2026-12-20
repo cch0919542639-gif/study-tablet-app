@@ -23,7 +23,7 @@ import java.util.List;
 public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "study_tablet.db";
-    private static final int DB_VERSION = 29;
+    private static final int DB_VERSION = 30;
     private final Context appContext;
 
     public static class Lesson {
@@ -158,7 +158,7 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
                     + "is_correct INTEGER NOT NULL DEFAULT -1,"
                     + "created_at INTEGER NOT NULL)");
         }
-        if (oldVersion < 29) {
+        if (oldVersion < 30) {
             db.execSQL("DELETE FROM lessons WHERE unit LIKE '%CEEC%' OR title LIKE '%正式試題與官方答案%'");
             createLessonProgressTable(db);
             seedFromAssets(db);

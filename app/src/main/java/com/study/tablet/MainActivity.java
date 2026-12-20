@@ -619,7 +619,8 @@ public class MainActivity extends Activity {
         } else if ("數學".equals(currentSubject)) {
             renderLessonMathExamples(contentBox, current);
         } else if ("物理".equals(currentSubject) || "化學".equals(currentSubject)
-                || "地理".equals(currentSubject) || "地科".equals(currentSubject)) {
+                || "地理".equals(currentSubject) || "地科".equals(currentSubject)
+                || "歷史".equals(currentSubject) || "公民".equals(currentSubject)) {
             renderScienceDiagramIfApplicable(contentBox, current);
         }
 
@@ -2767,6 +2768,16 @@ public class MainActivity extends Activity {
             if (s.contains("風") || s.contains("大氣環流")) return "geo_wind";
             return "geo_river";
         }
+        if ("歷史".equals(subject)) {
+            if (s.contains("冷戰") || s.contains("大戰") || s.contains("全球化") || s.contains("工業革命") || s.contains("文藝復興") || s.contains("去殖民")) return "hist_coldwar";
+            if (s.contains("秦漢") || s.contains("唐宋") || s.contains("近代中國") || s.contains("明治") || s.contains("蒙古") || s.contains("明清") || s.contains("東亞")) return "hist_east_asia";
+            return "hist_tw_timeline";
+        }
+        if ("公民".equals(subject)) {
+            if (s.contains("供需") || s.contains("經濟") || s.contains("市場失靈") || s.contains("所得") || s.contains("貿易") || s.contains("貨幣") || s.contains("稅")) return "civ_supply_demand";
+            if (s.contains("民法") || s.contains("刑法") || s.contains("行政法") || s.contains("憲法法庭") || s.contains("消保") || s.contains("契約")) return "civ_law_flow";
+            return "civ_gov_check";
+        }
         return null;
     }
 
@@ -2846,6 +2857,18 @@ public class MainActivity extends Activity {
                 drawGeoClimate(c, w, h);
             } else if ("geo_river".equals(type)) {
                 drawGeoRiver(c, w, h);
+            } else if ("hist_tw_timeline".equals(type)) {
+                drawHistTwTimeline(c, w, h);
+            } else if ("hist_east_asia".equals(type)) {
+                drawHistEastAsia(c, w, h);
+            } else if ("hist_coldwar".equals(type)) {
+                drawHistColdWar(c, w, h);
+            } else if ("civ_supply_demand".equals(type)) {
+                drawCivSupplyDemand(c, w, h);
+            } else if ("civ_gov_check".equals(type)) {
+                drawCivGovCheck(c, w, h);
+            } else if ("civ_law_flow".equals(type)) {
+                drawCivLawFlow(c, w, h);
             }
         }
 
@@ -3275,6 +3298,107 @@ public class MainActivity extends Activity {
             c.drawText("出山口沖積扇 (坡降泥沙堆積)", w * 0.22f, h * 0.68f, textPaint);
             textPaint.setColor(Color.parseColor("#0F766E"));
             c.drawText("下游曲流 (側蝕堆積)", w * 0.60f, h * 0.40f, textPaint);
+        }
+
+        private void drawHistTwTimeline(Canvas c, float w, float h) {
+            drawArrow(c, w * 0.06f, h * 0.50f, w * 0.94f, h * 0.50f, Color.parseColor("#1E3A8A"));
+            float[] xs = {w * 0.12f, w * 0.28f, w * 0.44f, w * 0.60f, w * 0.76f, w * 0.90f};
+            String[] yr = {"原住民", "1624 荷西", "1662 明鄭", "1683 清領", "1895 日治", "1945 戰後"};
+            String[] desc = {"南島部落", "大員貿易", "軍屯拓墾", "開港建省", "專賣建設", "解嚴直選"};
+            for (int i = 0; i < xs.length; i++) {
+                fillPaint.setColor(Color.parseColor(i % 2 == 0 ? "#2563EB" : "#0F766E"));
+                c.drawCircle(xs[i], h * 0.50f, 10f, fillPaint);
+                textPaint.setColor(Color.parseColor("#0F172A"));
+                c.drawText(yr[i], xs[i] - 42, h * (i % 2 == 0 ? 0.30f : 0.76f), textPaint);
+                textPaint.setColor(Color.parseColor("#475569"));
+                c.drawText(desc[i], xs[i] - 36, h * (i % 2 == 0 ? 0.40f : 0.88f), textPaint);
+            }
+        }
+
+        private void drawHistEastAsia(Canvas c, float w, float h) {
+            drawArrow(c, w * 0.06f, h * 0.50f, w * 0.94f, h * 0.50f, Color.parseColor("#7C2D12"));
+            float[] xs = {w * 0.14f, w * 0.34f, w * 0.54f, w * 0.72f, w * 0.88f};
+            String[] era = {"秦漢帝國", "唐宋變革", "1840 鴉片", "1868 明治", "1911 辛亥"};
+            String[] desc = {"郡縣/儒術", "交子/夜市", "洋務自強", "廢藩西化", "共和建立"};
+            for (int i = 0; i < xs.length; i++) {
+                fillPaint.setColor(Color.parseColor("#B45309"));
+                c.drawCircle(xs[i], h * 0.50f, 10f, fillPaint);
+                textPaint.setColor(Color.parseColor("#78350F"));
+                c.drawText(era[i], xs[i] - 42, h * (i % 2 == 0 ? 0.28f : 0.76f), textPaint);
+                textPaint.setColor(Color.parseColor("#475569"));
+                c.drawText(desc[i], xs[i] - 38, h * (i % 2 == 0 ? 0.38f : 0.88f), textPaint);
+            }
+        }
+
+        private void drawHistColdWar(Canvas c, float w, float h) {
+            fillPaint.setColor(Color.parseColor("#DBEAFE"));
+            c.drawRect(w * 0.06f, h * 0.16f, w * 0.44f, h * 0.84f, fillPaint);
+            fillPaint.setColor(Color.parseColor("#FEE2E2"));
+            c.drawRect(w * 0.56f, h * 0.16f, w * 0.94f, h * 0.84f, fillPaint);
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("🇺🇸 民主資本陣營 (北約)", w * 0.09f, h * 0.32f, textPaint);
+            c.drawText("韓戰協防 / 美援台灣", w * 0.10f, h * 0.54f, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("☭ 共產極權陣營 (華約)", w * 0.58f, h * 0.32f, textPaint);
+            c.drawText("蘇聯 / 東歐 / 代理戰爭", w * 0.59f, h * 0.54f, textPaint);
+            textPaint.setColor(Color.parseColor("#334155"));
+            c.drawText("⚡ 1945–1991 冷戰對峙與全球化重組", w * 0.24f, h * 0.78f, textPaint);
+        }
+
+        private void drawCivSupplyDemand(Canvas c, float w, float h) {
+            float ox = w * 0.16f, oy = h * 0.84f;
+            drawArrow(c, ox, oy, w * 0.84f, oy, Color.parseColor("#334155"));
+            drawArrow(c, ox, oy, ox, h * 0.12f, Color.parseColor("#334155"));
+            textPaint.setColor(Color.parseColor("#0F172A"));
+            c.drawText("價格 P", ox - 68, h * 0.18f, textPaint);
+            c.drawText("數量 Q", w * 0.80f, oy + 26, textPaint);
+
+            linePaint.setColor(Color.parseColor("#DC2626"));
+            c.drawLine(w * 0.24f, h * 0.24f, w * 0.74f, h * 0.76f, linePaint); // D
+            linePaint.setColor(Color.parseColor("#16A34A"));
+            c.drawLine(w * 0.24f, h * 0.76f, w * 0.74f, h * 0.24f, linePaint); // S
+
+            dashPaint.setColor(Color.parseColor("#EA580C"));
+            c.drawLine(ox, h * 0.64f, w * 0.76f, h * 0.64f, dashPaint); // 價格上限
+            fillPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawCircle(w * 0.49f, h * 0.50f, 8f, fillPaint);
+
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("需求線 D", w * 0.72f, h * 0.74f, textPaint);
+            textPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawText("供給線 S", w * 0.72f, h * 0.24f, textPaint);
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("均衡點 E", w * 0.51f, h * 0.48f, textPaint);
+            textPaint.setColor(Color.parseColor("#EA580C"));
+            c.drawText("價格上限 → 供不應求(缺貨)", w * 0.30f, h * 0.72f, textPaint);
+        }
+
+        private void drawCivGovCheck(Canvas c, float w, float h) {
+            linePaint.setColor(Color.parseColor("#1E3A8A"));
+            c.drawRect(w * 0.08f, h * 0.22f, w * 0.34f, h * 0.48f, linePaint);
+            c.drawRect(w * 0.62f, h * 0.22f, w * 0.92f, h * 0.48f, linePaint);
+            c.drawRect(w * 0.34f, h * 0.64f, w * 0.66f, h * 0.88f, linePaint);
+
+            drawArrow(c, w * 0.35f, h * 0.30f, w * 0.60f, h * 0.30f, Color.parseColor("#EA580C"));
+            drawArrow(c, w * 0.60f, h * 0.42f, w * 0.35f, h * 0.42f, Color.parseColor("#0F766E"));
+
+            textPaint.setColor(Color.parseColor("#1E3A8A"));
+            c.drawText("行政院 (執行)", w * 0.11f, h * 0.38f, textPaint);
+            c.drawText("立法院 (立法/預算)", w * 0.64f, h * 0.38f, textPaint);
+            c.drawText("司法院憲法法庭 (違憲審查)", w * 0.35f, h * 0.79f, textPaint);
+            textPaint.setColor(Color.parseColor("#EA580C"));
+            c.drawText("覆議 ➡", w * 0.44f, h * 0.25f, textPaint);
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("⬅ 不信任案", w * 0.40f, h * 0.56f, textPaint);
+        }
+
+        private void drawCivLawFlow(Canvas c, float w, float h) {
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("1. 民法 (私權糾紛/契約)：調解 ➔ 民事訴訟 (不告不理)", w * 0.08f, h * 0.26f, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("2. 刑法 (犯罪/罪刑法定)：警察偵查 ➔ 檢察官起訴 ➔ 判刑", w * 0.08f, h * 0.54f, textPaint);
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("3. 行政法 (不服罰單處分)：訴願 (原機關上級) ➔ 行政訴訟", w * 0.08f, h * 0.82f, textPaint);
         }
     }
 }
