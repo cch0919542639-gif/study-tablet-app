@@ -618,7 +618,8 @@ public class MainActivity extends Activity {
             renderLessonVocabSection(contentBox, current);
         } else if ("數學".equals(currentSubject)) {
             renderLessonMathExamples(contentBox, current);
-        } else if ("物理".equals(currentSubject) || "化學".equals(currentSubject)) {
+        } else if ("物理".equals(currentSubject) || "化學".equals(currentSubject)
+                || "地理".equals(currentSubject) || "地科".equals(currentSubject)) {
             renderScienceDiagramIfApplicable(contentBox, current);
         }
 
@@ -2754,6 +2755,18 @@ public class MainActivity extends Activity {
             if (s.contains("電池") || s.contains("電化學") || s.contains("氧化還原")) return "chem_battery";
             return "chem_energy";
         }
+        if ("地科".equals(subject)) {
+            if (s.contains("月相") || s.contains("日月食") || s.contains("太陽系") || s.contains("天球") || s.contains("適居帶")) return "earth_moon";
+            if (s.contains("鋒面") || s.contains("颱風") || s.contains("季風") || s.contains("雲霧") || s.contains("大氣") || s.contains("地轉風")) return "earth_front";
+            if (s.contains("岩石") || s.contains("礦物") || s.contains("沉積岩") || s.contains("地質年代")) return "earth_rock";
+            return "earth_plate";
+        }
+        if ("地理".equals(subject)) {
+            if (s.contains("地圖") || s.contains("GIS") || s.contains("等高線")) return "geo_contour";
+            if (s.contains("氣溫雨量") || s.contains("氣候")) return "geo_climate";
+            if (s.contains("風") || s.contains("大氣環流")) return "geo_wind";
+            return "geo_river";
+        }
         return null;
     }
 
@@ -2817,6 +2830,22 @@ public class MainActivity extends Activity {
                 drawChemTitration(c, w, h);
             } else if ("chem_battery".equals(type)) {
                 drawChemBattery(c, w, h);
+            } else if ("earth_plate".equals(type)) {
+                drawEarthPlate(c, w, h);
+            } else if ("earth_front".equals(type)) {
+                drawEarthFront(c, w, h);
+            } else if ("earth_moon".equals(type)) {
+                drawEarthMoon(c, w, h);
+            } else if ("earth_rock".equals(type)) {
+                drawEarthRock(c, w, h);
+            } else if ("geo_contour".equals(type)) {
+                drawGeoContour(c, w, h);
+            } else if ("geo_wind".equals(type)) {
+                drawGeoWind(c, w, h);
+            } else if ("geo_climate".equals(type)) {
+                drawGeoClimate(c, w, h);
+            } else if ("geo_river".equals(type)) {
+                drawGeoRiver(c, w, h);
             }
         }
 
@@ -3060,6 +3089,192 @@ public class MainActivity extends Activity {
             c.drawText("Zn→Zn²⁺+2e⁻", w * 0.15f, h * 0.76f, textPaint);
             textPaint.setColor(Color.parseColor("#1D4ED8"));
             c.drawText("Cu²⁺+2e⁻→Cu", w * 0.63f, h * 0.76f, textPaint);
+        }
+
+        private void drawEarthPlate(Canvas c, float w, float h) {
+            fillPaint.setColor(Color.parseColor("#BAE6FD"));
+            c.drawRect(w * 0.05f, h * 0.36f, w * 0.45f, h * 0.50f, fillPaint);
+            // 海洋板塊俯衝
+            Path sub = new Path();
+            sub.moveTo(w * 0.05f, h * 0.50f);
+            sub.lineTo(w * 0.42f, h * 0.50f);
+            sub.lineTo(w * 0.68f, h * 0.88f);
+            sub.lineTo(w * 0.54f, h * 0.88f);
+            sub.lineTo(w * 0.34f, h * 0.60f);
+            sub.lineTo(w * 0.05f, h * 0.60f);
+            sub.close();
+            fillPaint.setColor(Color.parseColor("#475569"));
+            c.drawPath(sub, fillPaint);
+            // 大陸板塊＋火山弧
+            Path cont = new Path();
+            cont.moveTo(w * 0.42f, h * 0.48f);
+            cont.lineTo(w * 0.58f, h * 0.42f);
+            cont.lineTo(w * 0.64f, h * 0.22f);
+            cont.lineTo(w * 0.70f, h * 0.42f);
+            cont.lineTo(w * 0.94f, h * 0.42f);
+            cont.lineTo(w * 0.94f, h * 0.72f);
+            cont.lineTo(w * 0.60f, h * 0.72f);
+            cont.close();
+            fillPaint.setColor(Color.parseColor("#D6D3D1"));
+            c.drawPath(cont, fillPaint);
+
+            drawArrow(c, w * 0.14f, h * 0.55f, w * 0.30f, h * 0.55f, Color.WHITE);
+            drawArrow(c, w * 0.86f, h * 0.55f, w * 0.70f, h * 0.55f, Color.parseColor("#1E293B"));
+            textPaint.setColor(Color.parseColor("#0369A1"));
+            c.drawText("琉球海溝", w * 0.34f, h * 0.33f, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("火山弧 (如大屯火山)", w * 0.55f, h * 0.18f, textPaint);
+            textPaint.setColor(Color.parseColor("#334155"));
+            c.drawText("海洋板塊隱沒 ↘ 深源地震帶", w * 0.10f, h * 0.82f, textPaint);
+        }
+
+        private void drawEarthFront(Canvas c, float w, float h) {
+            // 冷空氣楔入
+            Path cold = new Path();
+            cold.moveTo(w * 0.06f, h * 0.84f);
+            cold.lineTo(w * 0.54f, h * 0.84f);
+            cold.quadTo(w * 0.40f, h * 0.44f, w * 0.06f, h * 0.42f);
+            cold.close();
+            fillPaint.setColor(Color.parseColor("#DBEAFE"));
+            c.drawPath(cold, fillPaint);
+            linePaint.setColor(Color.parseColor("#2563EB"));
+            c.drawPath(cold, linePaint);
+
+            // 積雨雲
+            fillPaint.setColor(Color.parseColor("#CBD5E1"));
+            c.drawCircle(w * 0.56f, h * 0.32f, 34f, fillPaint);
+            c.drawCircle(w * 0.64f, h * 0.28f, 40f, fillPaint);
+            c.drawCircle(w * 0.72f, h * 0.34f, 30f, fillPaint);
+
+            drawArrow(c, w * 0.18f, h * 0.68f, w * 0.40f, h * 0.68f, Color.parseColor("#1D4ED8"));
+            drawArrow(c, w * 0.76f, h * 0.74f, w * 0.58f, h * 0.46f, Color.parseColor("#DC2626"));
+            textPaint.setColor(Color.parseColor("#1D4ED8"));
+            c.drawText("冷空氣強勢楔入", w * 0.12f, h * 0.58f, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("暖空氣被迫急升 → 積雨雲雷陣雨", w * 0.48f, h * 0.16f, textPaint);
+            textPaint.setColor(Color.parseColor("#334155"));
+            c.drawText("冷鋒過境後：氣溫降、氣壓升", w * 0.46f, h * 0.80f, textPaint);
+        }
+
+        private void drawEarthMoon(Canvas c, float w, float h) {
+            fillPaint.setColor(Color.parseColor("#F59E0B"));
+            c.drawCircle(w * 0.14f, h * 0.50f, 36f, fillPaint);
+            textPaint.setColor(Color.parseColor("#B45309"));
+            c.drawText("太陽", w * 0.10f, h * 0.82f, textPaint);
+
+            float ex = w * 0.64f, ey = h * 0.50f;
+            linePaint.setColor(Color.parseColor("#94A3B8"));
+            c.drawCircle(ex, ey, 68f, linePaint);
+            fillPaint.setColor(Color.parseColor("#2563EB"));
+            c.drawCircle(ex, ey, 22f, fillPaint);
+
+            fillPaint.setColor(Color.parseColor("#475569"));
+            c.drawCircle(ex - 68f, ey, 11f, fillPaint); // 朔
+            c.drawCircle(ex + 68f, ey, 11f, fillPaint); // 望
+            c.drawCircle(ex, ey - 68f, 11f, fillPaint);
+            c.drawCircle(ex, ey + 68f, 11f, fillPaint);
+
+            textPaint.setColor(Color.parseColor("#1E3A8A"));
+            c.drawText("地", ex - 10, ey + 8, textPaint);
+            textPaint.setColor(Color.parseColor("#334155"));
+            c.drawText("初一(朔/日食)", ex - 140, ey - 18, textPaint);
+            c.drawText("十五(望/月食)", ex + 74, ey + 8, textPaint);
+            c.drawText("上弦/下弦", ex - 42, ey - 80, textPaint);
+        }
+
+        private void drawEarthRock(Canvas c, float w, float h) {
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("🔥 火成岩 (岩漿冷卻)", w * 0.34f, h * 0.22f, textPaint);
+            textPaint.setColor(Color.parseColor("#0284C7"));
+            c.drawText("🪨 沉積岩 (風化壓密)", w * 0.08f, h * 0.78f, textPaint);
+            textPaint.setColor(Color.parseColor("#7C3AED"));
+            c.drawText("💎 變質岩 (高溫高壓)", w * 0.58f, h * 0.78f, textPaint);
+
+            drawArrow(c, w * 0.38f, h * 0.28f, w * 0.22f, h * 0.64f, Color.parseColor("#0284C7"));
+            drawArrow(c, w * 0.38f, h * 0.75f, w * 0.55f, h * 0.75f, Color.parseColor("#7C3AED"));
+            drawArrow(c, w * 0.72f, h * 0.64f, w * 0.56f, h * 0.28f, Color.parseColor("#DC2626"));
+            textPaint.setColor(Color.parseColor("#475569"));
+            c.drawText("三大岩類皆可互相轉化循環", w * 0.32f, h * 0.52f, textPaint);
+        }
+
+        private void drawGeoContour(Canvas c, float w, float h) {
+            float cx = w * 0.36f, cy = h * 0.52f;
+            linePaint.setColor(Color.parseColor("#92400E"));
+            c.drawOval(cx - 110, cy - 68, cx + 110, cy + 68, linePaint);
+            c.drawOval(cx - 82, cy - 50, cx + 76, cy + 50, linePaint);
+            c.drawOval(cx - 52, cy - 32, cx + 44, cy + 32, linePaint);
+            c.drawOval(cx - 24, cy - 16, cx + 18, cy + 16, linePaint);
+
+            textPaint.setColor(Color.parseColor("#B45309"));
+            c.drawText("▲ 山頂", cx - 32, cy + 8, textPaint);
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("線密 = 陡坡", w * 0.58f, h * 0.30f, textPaint);
+            textPaint.setColor(Color.parseColor("#16A34A"));
+            c.drawText("線疏 = 緩坡", w * 0.58f, h * 0.52f, textPaint);
+            textPaint.setColor(Color.parseColor("#0284C7"));
+            c.drawText("V 字尖端指高處 = 河谷", w * 0.58f, h * 0.74f, textPaint);
+        }
+
+        private void drawGeoWind(Canvas c, float w, float h) {
+            float lx = w * 0.14f, rx = w * 0.86f;
+            linePaint.setColor(Color.parseColor("#DC2626"));
+            c.drawLine(lx, h * 0.75f, rx, h * 0.75f, linePaint); // 0°
+            linePaint.setColor(Color.parseColor("#D97706"));
+            c.drawLine(lx, h * 0.48f, rx, h * 0.48f, linePaint); // 30°N
+            linePaint.setColor(Color.parseColor("#0284C7"));
+            c.drawLine(lx, h * 0.22f, rx, h * 0.22f, linePaint); // 60°N
+
+            drawArrow(c, w * 0.58f, h * 0.56f, w * 0.42f, h * 0.68f, Color.parseColor("#0F766E"));
+            drawArrow(c, w * 0.42f, h * 0.42f, w * 0.58f, h * 0.28f, Color.parseColor("#2563EB"));
+
+            textPaint.setColor(Color.parseColor("#DC2626"));
+            c.drawText("0° 赤道低壓帶 (上升多雨)", lx, h * 0.88f, textPaint);
+            textPaint.setColor(Color.parseColor("#B45309"));
+            c.drawText("30°N 副熱帶高壓 (下沉乾燥沙漠)", lx, h * 0.45f, textPaint);
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("東北信風 ↙", w * 0.62f, h * 0.64f, textPaint);
+            textPaint.setColor(Color.parseColor("#2563EB"));
+            c.drawText("盛行西風 ↗", w * 0.62f, h * 0.36f, textPaint);
+        }
+
+        private void drawGeoClimate(Canvas c, float w, float h) {
+            // 左：夏雨型 (季風) vs 右：冬雨型 (地中海)
+            textPaint.setColor(Color.parseColor("#0369A1"));
+            c.drawText("季風氣候 (夏雨冬乾)", w * 0.08f, h * 0.16f, textPaint);
+            fillPaint.setColor(Color.parseColor("#38BDF8"));
+            c.drawRect(w * 0.10f, h * 0.72f, w * 0.16f, h * 0.84f, fillPaint);
+            c.drawRect(w * 0.20f, h * 0.34f, w * 0.26f, h * 0.84f, fillPaint);
+            c.drawRect(w * 0.30f, h * 0.40f, w * 0.36f, h * 0.84f, fillPaint);
+            c.drawRect(w * 0.38f, h * 0.74f, w * 0.44f, h * 0.84f, fillPaint);
+
+            textPaint.setColor(Color.parseColor("#EA580C"));
+            c.drawText("地中海氣候 (夏乾冬雨)", w * 0.54f, h * 0.16f, textPaint);
+            fillPaint.setColor(Color.parseColor("#FB923C"));
+            c.drawRect(w * 0.56f, h * 0.42f, w * 0.62f, h * 0.84f, fillPaint);
+            c.drawRect(w * 0.66f, h * 0.78f, w * 0.72f, h * 0.84f, fillPaint);
+            c.drawRect(w * 0.76f, h * 0.76f, w * 0.82f, h * 0.84f, fillPaint);
+            c.drawRect(w * 0.84f, h * 0.44f, w * 0.90f, h * 0.84f, fillPaint);
+
+            textPaint.setColor(Color.parseColor("#475569"));
+            c.drawText("1月   7月(高)   12月", w * 0.10f, h * 0.94f, textPaint);
+            c.drawText("1月   7月(乾)   12月", w * 0.56f, h * 0.94f, textPaint);
+        }
+
+        private void drawGeoRiver(Canvas c, float w, float h) {
+            Path river = new Path();
+            river.moveTo(w * 0.10f, h * 0.20f);
+            river.lineTo(w * 0.36f, h * 0.48f);
+            river.quadTo(w * 0.54f, h * 0.72f, w * 0.70f, h * 0.58f);
+            river.quadTo(w * 0.82f, h * 0.46f, w * 0.92f, h * 0.68f);
+            linePaint.setColor(Color.parseColor("#0284C7"));
+            c.drawPath(river, linePaint);
+
+            textPaint.setColor(Color.parseColor("#78350F"));
+            c.drawText("上游 V 形谷 (下切侵蝕)", w * 0.08f, h * 0.16f, textPaint);
+            textPaint.setColor(Color.parseColor("#D97706"));
+            c.drawText("出山口沖積扇 (坡降泥沙堆積)", w * 0.22f, h * 0.68f, textPaint);
+            textPaint.setColor(Color.parseColor("#0F766E"));
+            c.drawText("下游曲流 (側蝕堆積)", w * 0.60f, h * 0.40f, textPaint);
         }
     }
 }
