@@ -2207,6 +2207,29 @@ public class MainActivity extends Activity {
         btnManageRewards.setOnClickListener(v -> openManageRewardsDialog());
         layout.addView(btnManageRewards, rLp);
 
+        Button btnResetXp = makeActionBtn("🔄 積分清零／重設闖關進度", "#DC2626");
+        LinearLayout.LayoutParams xLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        xLp.setMargins(0, 0, 0, dp(6));
+        btnResetXp.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("積分清零確認")
+                .setMessage("請選擇要重設的範圍：\n• 「僅清零積分與卡片」：將 XP、可用積分、連勝天數、收集卡片與兌換券歸零（保留課程通關✅）。\n• 「全部重設」：連同課程通關狀態與學習紀錄一併清零。")
+                .setPositiveButton("僅清零積分與卡片", (d, w) -> {
+                    dbHelper.resetGamificationAndProgress(false);
+                    updateHonorBadge();
+                    refreshLeftPanel();
+                    Toast.makeText(this, "已將積分、連勝與卡片清零", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("全部重設", (d, w) -> {
+                    dbHelper.resetGamificationAndProgress(true);
+                    updateHonorBadge();
+                    refreshLeftPanel();
+                    Toast.makeText(this, "已將積分與所有闖關進度重設歸零", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show());
+        layout.addView(btnResetXp, xLp);
+
         Button btnBreakSetting = makeTabBtn("🌿 休息提醒間隔：目前 " + (breakMins == 0 ? "關閉" : breakMins + " 分鐘") + "（點擊切換）", false);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36));

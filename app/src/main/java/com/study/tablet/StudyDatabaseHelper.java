@@ -1131,6 +1131,28 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * 管理員重設學生積分與遊戲化狀態；若 resetLessonProgress 為 true，一併清除課程通關與學習紀錄。
+     */
+    public void resetGamificationAndProgress(boolean resetLessonProgress) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            createGamifyTablesAndSeed(db);
+            db.execSQL("UPDATE gamify_state SET xp=0, spendable_xp=0, streak_days=0, freeze_cards=1, last_active_date='', daily_tasks_done=0, daily_date='' WHERE id=1");
+            db.execSQL("DELETE FROM collected_cards");
+            db.execSQL("DELETE FROM reward_vouchers");
+            if (resetLessonProgress) {
+                createLessonProgressTable(db);
+                db.execSQL("DELETE FROM lesson_progress");
+                db.execSQL("DELETE FROM study_logs");
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     private String todayStr() {
         return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.TAIWAN)
                 .format(new java.util.Date());
