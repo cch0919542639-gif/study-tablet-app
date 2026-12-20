@@ -23,7 +23,7 @@ import java.util.List;
 public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "study_tablet.db";
-    private static final int DB_VERSION = 26;
+    private static final int DB_VERSION = 27;
     private final Context appContext;
 
     public static class Lesson {
@@ -158,7 +158,7 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
                     + "is_correct INTEGER NOT NULL DEFAULT -1,"
                     + "created_at INTEGER NOT NULL)");
         }
-        if (oldVersion < 26) {
+        if (oldVersion < 27) {
             db.execSQL("DELETE FROM lessons WHERE unit LIKE '%CEEC%' OR title LIKE '%正式試題與官方答案%'");
             createLessonProgressTable(db);
             seedFromAssets(db);
@@ -509,6 +509,47 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
         cv.put("correct_opt", correct);
         cv.put("explanation", exp);
         db.insertWithOnConflict("quiz_questions", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    public List<MathProblem> getRelatedMathProblems(String title, String unit, int limit) {
+        List<MathProblem> all = getAllMathProblems();
+        if (all.isEmpty()) return all;
+        List<String> keywords = new ArrayList<>();
+        String raw = (unit == null ? "" : unit) + " " + (title == null ? "" : title);
+        for (String tok : raw.split("[\\s、，。・：:（）()\\[\\]/\\-]+")) {
+            String t = tok.trim();
+            if (t.length() >= 2 && !"108課綱".equals(t) && !"第一冊".equals(t) && !"第二冊".equals(t)
+                    && !"第三冊".equals(t) && !"第四冊".equals(t)) {
+                keywords.add(t);
+            }
+        }
+        java.util.Collections.sort(all, (a, b) -> {
+            int sa = scoreMathRelevance(a, keywords);
+            int sb = scoreMathRelevance(b, keywords);
+            return Integer.compare(sb, sa);
+        });
+        List<MathProblem> out = new ArrayList<>();
+        for (int i = 0; i < all.size() && i < limit; i++) {
+            out.add(all.get(i));
+        }
+        return out;
+    }
+
+    private int scoreMathRelevance(MathProblem m, List<String> keywords) {
+        int score = 0;
+        String text = (m.topic == null ? "" : m.topic) + " " + (m.question == null ? "" : m.question);
+        for (String kw : keywords) {
+            if (text.contains(kw)) score += 5;
+            else if (kw.length() >= 4) {
+                for (int i = 0; i <= kw.length() - 2; i += 2) {
+                    if (text.contains(kw.substring(i, i + 2))) {
+                        score += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        return score;
     }
 
     public List<Lesson> getLessonsBySubjectAndGrade(String subject, String grade) {

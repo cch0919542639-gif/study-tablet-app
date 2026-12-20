@@ -616,6 +616,8 @@ public class MainActivity extends Activity {
 
         if ("英文".equals(currentSubject)) {
             renderLessonVocabSection(contentBox, current);
+        } else if ("數學".equals(currentSubject)) {
+            renderLessonMathExamples(contentBox, current);
         }
 
         // 本課通關測驗區（真閱讀真測驗才給分）
@@ -775,6 +777,62 @@ public class MainActivity extends Activity {
         scroll.addView(treeBox);
         leftContentContainer.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    private void renderLessonMathExamples(LinearLayout contentBox, StudyDatabaseHelper.Lesson lesson) {
+        List<StudyDatabaseHelper.MathProblem> related = dbHelper.getRelatedMathProblems(lesson.title, lesson.unit, 2);
+        if (related.isEmpty()) return;
+        List<StudyDatabaseHelper.MathProblem> allMath = dbHelper.getAllMathProblems();
+
+        TextView tvHeader = new TextView(this);
+        tvHeader.setText("🧮 本課對照分步例題（可帶入右側草稿紙手寫驗算）");
+        tvHeader.setTextSize(14);
+        tvHeader.setTypeface(null, Typeface.BOLD);
+        tvHeader.setTextColor(Color.parseColor("#7C3AED"));
+        tvHeader.setPadding(0, dp(14), 0, dp(6));
+        contentBox.addView(tvHeader);
+
+        for (final StudyDatabaseHelper.MathProblem m : related) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundDrawable(makeCardBg("#F5F3FF", "#DDD6FE"));
+            card.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.setMargins(0, 0, 0, dp(8));
+
+            TextView tvQ = new TextView(this);
+            tvQ.setText("【" + m.topic + "】" + m.question);
+            tvQ.setTextSize(13);
+            tvQ.setTypeface(null, Typeface.BOLD);
+            tvQ.setTextColor(Color.parseColor("#4C1D95"));
+            card.addView(tvQ);
+
+            TextView tvSteps = new TextView(this);
+            tvSteps.setText("💡 思路：" + m.hint1 + "\n📐 演算步驟：\n" + m.solution + "\n✅ 答案：" + m.answer);
+            tvSteps.setTextSize(12);
+            tvSteps.setLineSpacing(dp(2), 1.1f);
+            tvSteps.setTextColor(Color.parseColor("#334155"));
+            tvSteps.setPadding(0, dp(4), 0, dp(6));
+            card.addView(tvSteps);
+
+            Button btnPracticeRight = makeActionBtn("📐 帶入右側草稿紙練習此題", "#6D28D9");
+            btnPracticeRight.setOnClickListener(v -> {
+                for (int idx = 0; idx < allMath.size(); idx++) {
+                    if (allMath.get(idx).id == m.id) {
+                        selectedMathIdx = idx;
+                        break;
+                    }
+                }
+                mathHintStep = 0;
+                currentRightTool = "math";
+                rightFullScreen = false;
+                applySplitLayout();
+                refreshRightPanel();
+            });
+            card.addView(btnPracticeRight);
+            contentBox.addView(card, cLp);
+        }
     }
 
     private void renderLessonVocabSection(LinearLayout contentBox, StudyDatabaseHelper.Lesson lesson) {
