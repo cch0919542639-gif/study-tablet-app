@@ -1,8 +1,8 @@
 {
-  "versionCode": 4,
-  "versionName": "2.2",
-  "dataVersion": "2026.12.20-v22",
+  "versionCode": 5,
+  "versionName": "2.3",
+  "dataVersion": "2026.12.20-v23",
   "curriculumUrl": "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json",
   "apkUrl": "https://github.com/cch0919542639-gif/study-tablet-app/releases/latest/download/study_tablet_app.apk",
-  "releaseNotes": "v2.2 (DB v22)：\n1. 新增 53 篇中文維基教科書（CC BY-SA 4.0，數/物/化/生/史）離線教材\n2. 新增 48 篇美國 OpenStax（CC BY 4.0，物/化/生/地科天文/數學/世界史）雙語進階讀本，總計達 423 篇教材\n3. 白名單新增「🧪 PhET 繁體中文互動實驗室」（CC BY 4.0）\n4. 強化 Android 13 Device Owner Kiosk 鎖機手勢限制（LOCK_TASK_FEATURE_NONE）"
+  "releaseNotes": "v2.3 (DB v23)：\n1. 匯入 B 批 v13 大型補充教材：新增 180 篇原創單元教材（10 科各新增 18 課）與 720 題測驗試題\n2. 離線資料庫累計達：603 篇課程單元、5,494 個英文單字、61 題數學分步解題、2,958 題測驗試題"
 }
