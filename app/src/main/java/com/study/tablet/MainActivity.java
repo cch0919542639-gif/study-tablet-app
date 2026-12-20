@@ -614,6 +614,10 @@ public class MainActivity extends Activity {
         tvKeys.setPadding(dp(12), dp(10), dp(12), dp(10));
         contentBox.addView(tvKeys);
 
+        if ("英文".equals(currentSubject)) {
+            renderLessonVocabSection(contentBox, current);
+        }
+
         // 本課通關測驗區（真閱讀真測驗才給分）
         LinearLayout challengeCard = new LinearLayout(this);
         challengeCard.setOrientation(LinearLayout.VERTICAL);
@@ -773,6 +777,66 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
+    private void renderLessonVocabSection(LinearLayout contentBox, StudyDatabaseHelper.Lesson lesson) {
+        List<StudyDatabaseHelper.VocabEntry> vocabs = dbHelper.getVocabForLesson(
+                lesson.grade, lesson.content, lesson.keyPoints, 6);
+        if (vocabs.isEmpty()) return;
+
+        TextView tvVocabHeader = new TextView(this);
+        tvVocabHeader.setText("📘 本課必學單字與雙語例句（點擊發音，學完即可應戰測驗）");
+        tvVocabHeader.setTextSize(14);
+        tvVocabHeader.setTypeface(null, Typeface.BOLD);
+        tvVocabHeader.setTextColor(Color.parseColor("#1D4ED8"));
+        tvVocabHeader.setPadding(0, dp(14), 0, dp(6));
+        contentBox.addView(tvVocabHeader);
+
+        for (final StudyDatabaseHelper.VocabEntry v : vocabs) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundDrawable(makeCardBg("#EFF6FF", "#BFDBFE"));
+            card.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.setMargins(0, 0, 0, dp(6));
+
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView tvWord = new TextView(this);
+            tvWord.setText(v.word + "  " + (v.phonetic == null ? "" : v.phonetic)
+                    + "  [" + (v.pos == null ? "" : v.pos) + "]  " + v.meaningZh);
+            tvWord.setTextSize(13);
+            tvWord.setTypeface(null, Typeface.BOLD);
+            tvWord.setTextColor(Color.parseColor("#1E3A8A"));
+            topRow.addView(tvWord, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button btnSpeakW = makeActionBtn("🔊 單字", "#0284C7");
+            btnSpeakW.setOnClickListener(view -> speakEnglish(v.word));
+            topRow.addView(btnSpeakW);
+            card.addView(topRow);
+
+            if (v.exampleEn != null && !v.exampleEn.isEmpty()) {
+                LinearLayout exRow = new LinearLayout(this);
+                exRow.setOrientation(LinearLayout.HORIZONTAL);
+                exRow.setGravity(Gravity.CENTER_VERTICAL);
+                exRow.setPadding(0, dp(4), 0, 0);
+
+                TextView tvEx = new TextView(this);
+                tvEx.setText("例句：" + v.exampleEn + "\n翻譯：" + (v.exampleZh == null ? "" : v.exampleZh));
+                tvEx.setTextSize(12);
+                tvEx.setTextColor(Color.parseColor("#334155"));
+                exRow.addView(tvEx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button btnSpeakEx = makeActionBtn("🔊 例句", "#0F766E");
+                btnSpeakEx.setOnClickListener(view -> speakEnglish(v.exampleEn));
+                exRow.addView(btnSpeakEx);
+                card.addView(exRow);
+            }
+            contentBox.addView(card, cLp);
+        }
+    }
+
     private void startLessonChallenge(StudyDatabaseHelper.Lesson lesson, boolean resetUsed) {
         if (lesson == null) return;
         if (resetUsed || challengeLesson == null || !lesson.title.equals(challengeLesson.title)) {
@@ -781,16 +845,34 @@ public class MainActivity extends Activity {
         challengeLesson = lesson;
         challengeAnswers.clear();
         challengeQuestions.clear();
+
+        if ("英文".equals(lesson.subject)) {
+            List<StudyDatabaseHelper.VocabEntry> vocabs = dbHelper.getVocabForLesson(
+                    lesson.grade, lesson.content, lesson.keyPoints, 6);
+            for (StudyDatabaseHelper.VocabEntry v : vocabs) {
+                long vid = -Math.abs((long) v.word.hashCode()) - 1L;
+                if (!challengeUsedQuizIds.contains(vid)) {
+                    StudyDatabaseHelper.QuizQuestion vq = dbHelper.buildVocabQuizFromEntry(v, lesson.grade);
+                    if (vq != null) {
+                        challengeQuestions.add(vq);
+                        challengeUsedQuizIds.add(vq.id);
+                        break;
+                    }
+                }
+            }
+        }
+
+        int need = 3 - challengeQuestions.size();
         List<StudyDatabaseHelper.QuizQuestion> picked = dbHelper.getRelatedQuizzesForLesson(
-                lesson.subject, lesson.grade, lesson.title, lesson.unit, challengeUsedQuizIds, 3);
-        if (picked.isEmpty()) {
+                lesson.subject, lesson.grade, lesson.title, lesson.unit, challengeUsedQuizIds, need);
+        for (StudyDatabaseHelper.QuizQuestion q : picked) {
+            challengeUsedQuizIds.add(q.id);
+            challengeQuestions.add(q);
+        }
+        if (challengeQuestions.isEmpty()) {
             Toast.makeText(this, "此科目尚無對應測驗題目", Toast.LENGTH_SHORT).show();
             return;
         }
-        for (StudyDatabaseHelper.QuizQuestion q : picked) {
-            challengeUsedQuizIds.add(q.id);
-        }
-        challengeQuestions.addAll(picked);
         lessonChallengeMode = true;
         showMindMap = false;
         refreshLeftPanel();

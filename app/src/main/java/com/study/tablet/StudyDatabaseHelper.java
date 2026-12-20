@@ -23,7 +23,7 @@ import java.util.List;
 public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "study_tablet.db";
-    private static final int DB_VERSION = 24;
+    private static final int DB_VERSION = 26;
     private final Context appContext;
 
     public static class Lesson {
@@ -158,7 +158,7 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
                     + "is_correct INTEGER NOT NULL DEFAULT -1,"
                     + "created_at INTEGER NOT NULL)");
         }
-        if (oldVersion < 24) {
+        if (oldVersion < 26) {
             db.execSQL("DELETE FROM lessons WHERE unit LIKE '%CEEC%' OR title LIKE '%正式試題與官方答案%'");
             createLessonProgressTable(db);
             seedFromAssets(db);
@@ -887,6 +887,135 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
             }
         }
         return map;
+    }
+
+    /**
+     * 依英文課文內容與年級，從單字庫抽出本課相關必學單字（含音標、詞性、雙語例句）。
+     */
+    public List<VocabEntry> getVocabForLesson(String grade, String content, String keyPoints, int limit) {
+        List<VocabEntry> result = new ArrayList<>();
+        java.util.Set<String> seenWords = new java.util.HashSet<>();
+        SQLiteDatabase db = getReadableDatabase();
+
+        String rawText = ((content == null ? "" : content) + " " + (keyPoints == null ? "" : keyPoints)).toLowerCase(java.util.Locale.ROOT);
+        java.util.Set<String> tokens = new java.util.LinkedHashSet<>();
+        for (String tok : rawText.split("[^a-z]+")) {
+            if (tok.length() >= 4 && !"that".equals(tok) && !"this".equals(tok) && !"with".equals(tok)
+                    && !"from".equals(tok) && !"have".equals(tok) && !"will".equals(tok) && !"what".equals(tok)
+                    && !"when".equals(tok) && !"which".equals(tok) && !"were".equals(tok) && !"been".equals(tok)
+                    && !"example".equals(tok) && !"level".equals(tok) && !"ceec".equals(tok)) {
+                tokens.add(tok);
+            }
+        }
+
+        // 1. 優先匹配課文中實際出現的單字
+        if (!tokens.isEmpty()) {
+            List<String> tokenList = new ArrayList<>(tokens);
+            int maxCheck = Math.min(tokenList.size(), 40);
+            StringBuilder placeholders = new StringBuilder();
+            String[] args = new String[maxCheck];
+            for (int i = 0; i < maxCheck; i++) {
+                if (i > 0) placeholders.append(",");
+                placeholders.append("?");
+                args[i] = tokenList.get(i);
+            }
+            String sql = "SELECT word, pos, phonetic, meaning_zh, example_en, example_zh FROM vocab "
+                    + "WHERE LOWER(word) IN (" + placeholders + ") AND example_en != '' LIMIT " + limit;
+            try (Cursor c = db.rawQuery(sql, args)) {
+                while (c.moveToNext()) {
+                    VocabEntry v = readVocabCursor(c);
+                    if (seenWords.add(v.word.toLowerCase(java.util.Locale.ROOT))) {
+                        result.add(v);
+                    }
+                }
+            }
+        }
+
+        // 2. 不足 limit 時，依年級 CEEC Level 補齊精選例句單字（同一課維持穩定順序）
+        if (result.size() < limit) {
+            String lvFilter = "高三".equals(grade)
+                    ? "(meaning_zh LIKE '%Lv.4%' OR meaning_zh LIKE '%Lv.5%' OR meaning_zh LIKE '%Lv.6%')"
+                    : ("高二".equals(grade)
+                    ? "(meaning_zh LIKE '%Lv.3%' OR meaning_zh LIKE '%Lv.4%')"
+                    : "(meaning_zh LIKE '%Lv.1%' OR meaning_zh LIKE '%Lv.2%' OR meaning_zh LIKE '%Lv.3%')");
+            int offset = Math.abs(rawText.hashCode()) % 120;
+            String sql = "SELECT word, pos, phonetic, meaning_zh, example_en, example_zh FROM vocab "
+                    + "WHERE " + lvFilter + " AND example_en != '' AND example_zh != '' LIMIT ? OFFSET ?";
+            try (Cursor c = db.rawQuery(sql, new String[]{String.valueOf(limit * 2), String.valueOf(offset)})) {
+                while (c.moveToNext() && result.size() < limit) {
+                    VocabEntry v = readVocabCursor(c);
+                    if (seenWords.add(v.word.toLowerCase(java.util.Locale.ROOT))) {
+                        result.add(v);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private VocabEntry readVocabCursor(Cursor c) {
+        VocabEntry v = new VocabEntry();
+        v.word = c.getString(0);
+        v.pos = c.getString(1);
+        v.phonetic = c.getString(2);
+        v.meaningZh = c.getString(3);
+        v.exampleEn = c.getString(4);
+        v.exampleZh = c.getString(5);
+        return v;
+    }
+
+    /**
+     * 依本課單字與例句動態生成一題實戰填空測驗題，確保學過即測驗。
+     */
+    public QuizQuestion buildVocabQuizFromEntry(VocabEntry target, String grade) {
+        if (target == null) return null;
+        SQLiteDatabase db = getReadableDatabase();
+        List<VocabEntry> distractors = new ArrayList<>();
+        try (Cursor c = db.rawQuery(
+                "SELECT word, pos, phonetic, meaning_zh, example_en, example_zh FROM vocab "
+                        + "WHERE word != ? ORDER BY RANDOM() LIMIT 3", new String[]{target.word})) {
+            while (c.moveToNext()) {
+                distractors.add(readVocabCursor(c));
+            }
+        }
+        if (distractors.size() < 3) return null;
+
+        List<String> choices = new ArrayList<>();
+        choices.add(target.word + "（" + target.meaningZh + "）");
+        for (VocabEntry d : distractors) {
+            choices.add(d.word + "（" + d.meaningZh + "）");
+        }
+        String correctText = choices.get(0);
+        java.util.Collections.shuffle(choices);
+        String[] labels = {"A", "B", "C", "D"};
+        String correctLabel = "A";
+        for (int i = 0; i < 4; i++) {
+            if (choices.get(i).equals(correctText)) {
+                correctLabel = labels[i];
+                break;
+            }
+        }
+
+        String masked = target.exampleEn.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(target.word) + "[a-z]*\\b", "______");
+        if (masked.equals(target.exampleEn)) {
+            masked = "「" + target.meaningZh + "」最適合對應下列哪一個本課單字？\n例句參考：" + target.exampleEn;
+        } else {
+            masked = "【本課單字實戰填空】請依句意選出最適合填入空格的單字：\n" + masked + "\n（中文語意：" + target.exampleZh + "）";
+        }
+
+        QuizQuestion q = new QuizQuestion();
+        q.id = -Math.abs((long) target.word.hashCode()) - 1L;
+        q.subject = "英文";
+        q.grade = grade == null ? "高一" : grade;
+        q.question = masked;
+        q.optA = choices.get(0);
+        q.optB = choices.get(1);
+        q.optC = choices.get(2);
+        q.optD = choices.get(3);
+        q.correctOpt = correctLabel;
+        q.explanation = target.word + " " + target.phonetic + " (" + target.pos + ") " + target.meaningZh
+                + "\n完整例句：" + target.exampleEn + "\n翻譯：" + target.exampleZh;
+        return q;
     }
 
     public List<QuizQuestion> getQuizBySubjectAndGrade(String subject, String grade) {
