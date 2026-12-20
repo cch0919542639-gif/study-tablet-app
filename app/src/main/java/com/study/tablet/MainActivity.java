@@ -1174,6 +1174,11 @@ public class MainActivity extends Activity {
         ((LinearLayout.LayoutParams) btnSanmin.getLayoutParams()).setMargins(0, 0, dp(5), 0);
         btnSanmin.setOnClickListener(v -> webView.loadUrl("https://affairs.kh.edu.tw/8498"));
 
+        Button btnPhet = makeActionBtn("🧪 PhET 實驗", "#EA580C");
+        btnPhet.setTextSize(12);
+        ((LinearLayout.LayoutParams) btnPhet.getLayoutParams()).setMargins(0, 0, dp(5), 0);
+        btnPhet.setOnClickListener(v -> webView.loadUrl("https://phet.colorado.edu/zh_TW/"));
+
         Button btnBack = makeTabBtn("⬅️", false);
         btnBack.setOnClickListener(v -> {
             if (webView.canGoBack()) webView.goBack();
@@ -1194,6 +1199,7 @@ public class MainActivity extends Activity {
         navBar.addView(btnJunyi);
         navBar.addView(btnCooc);
         navBar.addView(btnSanmin);
+        navBar.addView(btnPhet);
         navBar.addView(btnBack);
         navBar.addView(btnReload);
         navBar.addView(btnExitFull);
@@ -1231,6 +1237,7 @@ public class MainActivity extends Activity {
                     || host.equals("teamslite.com.tw") || host.endsWith(".teamslite.com.tw")
                     || host.equals("teams.com.tw") || host.endsWith(".teams.com.tw")
                     || host.equals("kschool.com.tw") || host.endsWith(".kschool.com.tw")
+                    || host.equals("phet.colorado.edu") || host.endsWith(".colorado.edu")
                     || host.equals("oidc.tanet.edu.tw")
                     || host.equals("accounts.google.com");
         } catch (Exception e) {
@@ -1873,6 +1880,9 @@ public class MainActivity extends Activity {
             ComponentName admin = StudyDeviceAdminReceiver.getComponentName(this);
             if (dpm != null && dpm.isDeviceOwnerApp(getPackageName())) {
                 dpm.setLockTaskPackages(admin, new String[]{getPackageName()});
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
+                }
             }
             if (!isInLockTaskMode()) {
                 startLockTask();

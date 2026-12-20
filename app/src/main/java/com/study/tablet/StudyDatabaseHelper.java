@@ -23,7 +23,7 @@ import java.util.List;
 public class StudyDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "study_tablet.db";
-    private static final int DB_VERSION = 21;
+    private static final int DB_VERSION = 22;
     private final Context appContext;
 
     public static class Lesson {
@@ -157,7 +157,7 @@ public class StudyDatabaseHelper extends SQLiteOpenHelper {
                     + "is_correct INTEGER NOT NULL DEFAULT -1,"
                     + "created_at INTEGER NOT NULL)");
         }
-        if (oldVersion < 20) {
+        if (oldVersion < 22) {
             seedFromAssets(db);
         }
         if (oldVersion < 21) {

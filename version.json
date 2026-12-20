@@ -1,8 +1,8 @@
 {
-  "versionCode": 3,
-  "versionName": "2.1",
-  "dataVersion": "2026.12.18-v21",
+  "versionCode": 4,
+  "versionName": "2.2",
+  "dataVersion": "2026.12.20-v22",
   "curriculumUrl": "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json",
   "apkUrl": "https://github.com/cch0919542639-gif/study-tablet-app/releases/latest/download/study_tablet_app.apk",
-  "releaseNotes": "v2.1 (DB v21)：\n1. 新增 RPG 經驗值（XP）與學霸段位系統（見習學子 → 大考戰神）\n2. 新增每日微任務（滿 5 次送 +30 XP 與凍結卡）與連續學習天數（Streak + 凍結卡）\n3. 新增 20 張高中全科典藏卡冊（N/R/SR/SSR），升級自動贈卡或花積分抽卡\n4. 新增「家長／老師獎勵兌換商店」與 PIN 碼核銷兌換券功能"
+  "releaseNotes": "v2.2 (DB v22)：\n1. 新增 53 篇中文維基教科書（CC BY-SA 4.0，數/物/化/生/史）離線教材\n2. 新增 48 篇美國 OpenStax（CC BY 4.0，物/化/生/地科天文/數學/世界史）雙語進階讀本，總計達 423 篇教材\n3. 白名單新增「🧪 PhET 繁體中文互動實驗室」（CC BY 4.0）\n4. 強化 Android 13 Device Owner Kiosk 鎖機手勢限制（LOCK_TASK_FEATURE_NONE）"
 }
