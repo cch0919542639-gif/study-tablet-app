@@ -101,6 +101,8 @@ public class MainActivity extends Activity {
     private int selectedLessonIdx = 0;
     private int selectedMathIdx = 0;
     private int mathHintStep = 0; // 0=題目, 1=提示1, 2=提示2, 3=詳解與答案
+    private String mathUserAnswer = "";
+    private int mathCheckState = 0; // 0=未核對, 1=答對, -1=答錯
     private int selectedQuizIdx = 0;
     private boolean vocabQuizMode = false;
     private boolean examQuizMode = false;
@@ -829,6 +831,8 @@ public class MainActivity extends Activity {
                     }
                 }
                 mathHintStep = 0;
+                mathUserAnswer = "";
+                mathCheckState = 0;
                 currentRightTool = "math";
                 rightFullScreen = false;
                 applySplitLayout();
@@ -1519,6 +1523,8 @@ public class MainActivity extends Activity {
             btnSwitch.setOnClickListener(v -> {
                 selectedMathIdx = (selectedMathIdx + 1) % problems.size();
                 mathHintStep = 0;
+                mathUserAnswer = "";
+                mathCheckState = 0;
                 refreshRightPanel();
             });
             headerRow.addView(btnSwitch);
@@ -1535,23 +1541,85 @@ public class MainActivity extends Activity {
             qLp.setMargins(0, dp(6), 0, dp(8));
             box.addView(tvQ, qLp);
 
-            // 分步引導按鈕列
+            // 先自己算再核對答案列
+            LinearLayout ansRow = new LinearLayout(this);
+            ansRow.setOrientation(LinearLayout.HORIZONTAL);
+            ansRow.setGravity(Gravity.CENTER_VERTICAL);
+            ansRow.setPadding(0, 0, 0, dp(8));
+
+            final EditText etAns = new EditText(this);
+            etAns.setHint("✍️ 先自己算，輸入答案核對（如 230、3/5、y=3x-1）");
+            etAns.setText(mathUserAnswer);
+            etAns.setSingleLine(true);
+            etAns.setTextSize(13);
+            etAns.setBackgroundDrawable(makeCardBg("#FFFFFF", "#94A3B8"));
+            etAns.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            aLp.setMargins(0, 0, dp(6), 0);
+            ansRow.addView(etAns, aLp);
+
+            Button btnCheckAns = makeActionBtn("✅ 核對答案", "#16A34A");
+            btnCheckAns.setOnClickListener(v -> {
+                String input = etAns.getText().toString().trim();
+                if (input.isEmpty()) {
+                    Toast.makeText(this, "請先在左側欄位輸入你算出來的答案", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                mathUserAnswer = input;
+                boolean right = isMathAnswerMatch(input, mp.answer);
+                mathCheckState = right ? 1 : -1;
+                dbHelper.recordStudyActivity("數學", "數學解題核對", mp.question + " [作答:" + input + "]", 0, right ? 1 : 0);
+                if (right) {
+                    if (mathHintStep < 3) {
+                        mathHintStep = 3; // 答對後順便展開完整步驟供對照
+                    }
+                    if (!mp.question.equals(lastRewardedMathQ)) {
+                        lastRewardedMathQ = mp.question;
+                        grantXp(20, true, "數學親自解題答對");
+                    }
+                }
+                refreshRightPanel();
+            });
+            ansRow.addView(btnCheckAns);
+            box.addView(ansRow);
+
+            if (mathCheckState != 0) {
+                TextView tvCheckRes = new TextView(this);
+                tvCheckRes.setTextSize(13);
+                tvCheckRes.setPadding(dp(10), dp(8), dp(10), dp(8));
+                LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                crLp.setMargins(0, 0, 0, dp(8));
+                if (mathCheckState == 1) {
+                    tvCheckRes.setBackgroundDrawable(makeRoundBg("#DCFCE7", 8));
+                    tvCheckRes.setTextColor(Color.parseColor("#166534"));
+                    tvCheckRes.setText("🎉 太棒了！答案正確（標準答案：" + mp.answer + "）！下方可對照完整推導步驟。");
+                } else {
+                    tvCheckRes.setBackgroundDrawable(makeRoundBg("#FEE2E2", 8));
+                    tvCheckRes.setTextColor(Color.parseColor("#991B1B"));
+                    String guide;
+                    if (mathHintStep == 0) {
+                        guide = "建議先點擊下方「💡 提示 1」檢視解題方向，再重算一次！";
+                    } else if (mathHintStep == 1) {
+                        guide = "看過提示 1 還是卡住嗎？可再點擊「💡 提示 2」確認關鍵步驟後重算！";
+                    } else {
+                        guide = "已經嘗試過兩階段提示，可點擊「📝 完整詳解」對照一步步推導找出問題。";
+                    }
+                    tvCheckRes.setText("❌ 答案「" + mathUserAnswer + "」不太對喔（先別急著看詳解）\n" + guide);
+                }
+                box.addView(tvCheckRes, crLp);
+            }
+
+            // 分步引導按鈕列（單純看詳解不直接給分，須自己算出答案核對正確才給分）
             LinearLayout stepBtns = new LinearLayout(this);
             stepBtns.setOrientation(LinearLayout.HORIZONTAL);
             Button bH1 = makeTabBtn("💡 提示 1", mathHintStep >= 1);
             Button bH2 = makeTabBtn("💡 提示 2", mathHintStep >= 2);
             Button bSol = makeTabBtn("📝 完整詳解", mathHintStep >= 3);
             ((LinearLayout.LayoutParams) bH2.getLayoutParams()).setMargins(dp(6), 0, dp(6), 0);
-            bH1.setOnClickListener(v -> { mathHintStep = 1; refreshRightPanel(); });
-            bH2.setOnClickListener(v -> { mathHintStep = 2; refreshRightPanel(); });
-            bSol.setOnClickListener(v -> {
-                mathHintStep = 3;
-                if (!mp.question.equals(lastRewardedMathQ)) {
-                    lastRewardedMathQ = mp.question;
-                    grantXp(20, true, "數學解題");
-                }
-                refreshRightPanel();
-            });
+            bH1.setOnClickListener(v -> { mathHintStep = Math.max(mathHintStep, 1); refreshRightPanel(); });
+            bH2.setOnClickListener(v -> { mathHintStep = Math.max(mathHintStep, 2); refreshRightPanel(); });
+            bSol.setOnClickListener(v -> { mathHintStep = 3; refreshRightPanel(); });
             stepBtns.addView(bH1);
             stepBtns.addView(bH2);
             stepBtns.addView(bSol);
@@ -2710,6 +2778,70 @@ public class MainActivity extends Activity {
         }
         if (!hasLetter) return "";
         return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    /**
+     * 寬鬆比對學生輸入的數學答案與標準答案（支援全半形、空白、單位略去、分數與小數近似及多子題核心值）。
+     */
+    private boolean isMathAnswerMatch(String userRaw, String expectedRaw) {
+        if (userRaw == null || expectedRaw == null) return false;
+        String u = normalizeMathStr(userRaw);
+        String e = normalizeMathStr(expectedRaw);
+        if (u.isEmpty() || e.isEmpty()) return false;
+        if (u.equals(e)) return true;
+
+        // 去除常見變數前綴 (x=, y=, f'(2)=, p(a|b)= 等) 再比對
+        String uCore = u.replaceAll("^[a-z'()|]+=", "");
+        String eCore = e.replaceAll("^[a-z'()|]+=", "");
+        if (!uCore.isEmpty() && uCore.equals(eCore)) return true;
+
+        // 支援單一數值（含整數、小數或分數 a/b）近似比對
+        Double uVal = tryParseMathNumber(uCore);
+        Double eVal = tryParseMathNumber(eCore);
+        if (uVal != null && eVal != null && Math.abs(uVal - eVal) < 1e-4) return true;
+
+        // 若標準答案包含多個部分（以逗號或分號分隔），允許學生輸入完整或全數值匹配
+        String[] eParts = e.split("[,;]+");
+        if (eParts.length > 1) {
+            String[] uParts = u.split("[,;\\s]+");
+            if (uParts.length == eParts.length) {
+                boolean allOk = true;
+                for (int i = 0; i < eParts.length; i++) {
+                    if (!isMathAnswerMatch(uParts[i], eParts[i])) {
+                        allOk = false;
+                        break;
+                    }
+                }
+                if (allOk) return true;
+            }
+        }
+        return false;
+    }
+
+    private String normalizeMathStr(String s) {
+        String out = s.trim().toLowerCase(Locale.ROOT)
+                .replace("＝", "=").replace("，", ",").replace("；", ";")
+                .replace("（", "(").replace("）", ")").replace("－", "-").replace("＋", "+")
+                .replace("：", ":").replace("＜", "<").replace("＞", ">")
+                .replace("sqrt(", "√").replace(" ", "");
+        // 移除常見中文單位與說明字詞
+        out = out.replaceAll("(餘式|最小值|最大值|極大值|極小值|頂點|圓心|半徑|小時|公里|公尺|種|元|個|度|cm|m)", "");
+        return out;
+    }
+
+    private Double tryParseMathNumber(String s) {
+        try {
+            if (s.contains("/")) {
+                String[] p = s.split("/");
+                if (p.length == 2) {
+                    double den = Double.parseDouble(p[1]);
+                    if (Math.abs(den) > 1e-9) return Double.parseDouble(p[0]) / den;
+                }
+            }
+            return Double.parseDouble(s);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void renderScienceDiagramIfApplicable(LinearLayout contentBox, StudyDatabaseHelper.Lesson lesson) {
