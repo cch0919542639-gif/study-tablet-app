@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
                         sessionSecondsSinceFlush,
                         -1);
                 sessionSecondsSinceFlush = 0;
-                grantXp(2, false, null);
+                // 僅記錄專注時間，不於待機/掛機時自動發放 XP（須完成測驗或親自解題才可升級）
             }
 
             int breakMins = prefs.getInt(KEY_BREAK_MINS, 30);

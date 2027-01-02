@@ -1,8 +1,8 @@
 {
-  "versionCode": 13,
-  "versionName": "3.1",
-  "dataVersion": "2027.01.01-v31",
+  "versionCode": 14,
+  "versionName": "3.2",
+  "dataVersion": "2027.01.02-v32",
   "curriculumUrl": "https://raw.githubusercontent.com/cch0919542639-gif/study-tablet-app/main/app/src/main/assets/curriculum_seed.json",
   "apkUrl": "https://github.com/cch0919542639-gif/study-tablet-app/releases/latest/download/study_tablet_app.apk",
-  "releaseNotes": "v3.1 (DB v30)：\n1. 數學解題區新增「✍️ 先自己算，輸入答案核對」功能與寬鬆數學比對引擎（支援分數/小數/全半形/多子題核對）\n2. 改為循序漸進學習邏輯：答錯時依序引導先看「💡 提示 1」→ 重算 →「💡 提示 2」→ 重算 → 最後才看「📝 完整詳解」，且只有親自算對才給予 +20 XP"
+  "releaseNotes": "v3.2 (DB v30)：\n1. 修正程式開著待機時每分鐘自動增加 XP 升等的問題：移除計時器自動加分，改為僅記錄專注時數，必須真正完成單元通關測驗、隨堂測驗答對或數學親自算出答案核對正確才能提升經驗等級"
 }
